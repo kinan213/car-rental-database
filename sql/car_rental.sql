@@ -1,0 +1,1877 @@
+-- ==========================================================================
+-- Car Rental Management System
+-- Course : Database Systems (CENG-1527), Fall 2026
+-- Target : MySQL 8.0 (MySQL Workbench)
+-- How to run: execute the whole script once (lightning icon).
+-- ==========================================================================
+
+DROP DATABASE IF EXISTS car_rental;
+CREATE DATABASE car_rental;
+USE car_rental;
+
+-- ==========================================================================
+-- 1. DDL - tables are created parents first, so every foreign key
+--    points to a table that already exists.
+-- ==========================================================================
+
+-- ---------- Step 1: tables with no foreign keys ----------
+
+CREATE TABLE CUSTOMER (
+    customer_id            INT           NOT NULL AUTO_INCREMENT,
+    national_id            VARCHAR(20)   NOT NULL,
+    first_name             VARCHAR(30)   NOT NULL,
+    last_name              VARCHAR(30)   NOT NULL,
+    email                  VARCHAR(60)   NOT NULL,
+    phone                  VARCHAR(20)   NOT NULL,
+    address                VARCHAR(100)  NOT NULL,
+    driver_licence_number  VARCHAR(20)   NOT NULL,
+    driver_licence_expiry  DATE          NOT NULL,
+    CONSTRAINT pk_customer PRIMARY KEY (customer_id),
+    CONSTRAINT uq_customer_national_id UNIQUE (national_id),
+    CONSTRAINT uq_customer_email UNIQUE (email),
+    CONSTRAINT uq_customer_licence UNIQUE (driver_licence_number)
+);
+
+CREATE TABLE CATEGORY (
+    category_id    INT           NOT NULL AUTO_INCREMENT,
+    category_name  VARCHAR(30)   NOT NULL,
+    seats          INT           NOT NULL,
+    description    VARCHAR(200)  NULL,
+    CONSTRAINT pk_category PRIMARY KEY (category_id),
+    CONSTRAINT uq_category_name UNIQUE (category_name),
+    CONSTRAINT ck_category_seats CHECK (seats > 0)
+);
+
+CREATE TABLE BRANCH (
+    branch_id    INT           NOT NULL AUTO_INCREMENT,
+    branch_name  VARCHAR(50)   NOT NULL,
+    city         VARCHAR(30)   NOT NULL,
+    address      VARCHAR(100)  NOT NULL,
+    phone        VARCHAR(20)   NOT NULL,
+    CONSTRAINT pk_branch PRIMARY KEY (branch_id)
+);
+
+CREATE TABLE INSURANCE (
+    insurance_id       INT           NOT NULL AUTO_INCREMENT,
+    plan_name          VARCHAR(30)   NOT NULL,
+    daily_price        DECIMAL(10,2) NOT NULL,
+    coverage_details   VARCHAR(200)  NOT NULL,
+    deductible_amount  DECIMAL(10,2) NOT NULL,
+    CONSTRAINT pk_insurance PRIMARY KEY (insurance_id),
+    CONSTRAINT uq_insurance_plan_name UNIQUE (plan_name),
+    CONSTRAINT ck_insurance_price CHECK (daily_price >= 0),
+    CONSTRAINT ck_insurance_deductible CHECK (deductible_amount >= 0)
+);
+
+-- ---------- Step 2: tables that point to BRANCH and CATEGORY ----------
+
+CREATE TABLE EMPLOYEE (
+    employee_id  INT           NOT NULL AUTO_INCREMENT,
+    branch_id    INT           NOT NULL,
+    first_name   VARCHAR(30)   NOT NULL,
+    last_name    VARCHAR(30)   NOT NULL,
+    job_title    VARCHAR(30)   NOT NULL,
+    phone        VARCHAR(20)   NOT NULL,
+    email        VARCHAR(60)   NOT NULL,
+    hire_date    DATE          NOT NULL,
+    CONSTRAINT pk_employee PRIMARY KEY (employee_id),
+    CONSTRAINT uq_employee_email UNIQUE (email),
+    CONSTRAINT fk_employee_branch FOREIGN KEY (branch_id) REFERENCES BRANCH (branch_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT
+);
+
+CREATE TABLE CAR (
+    car_id         INT           NOT NULL AUTO_INCREMENT,
+    category_id    INT           NOT NULL,
+    branch_id      INT           NOT NULL,
+    make           VARCHAR(30)   NOT NULL,
+    model          VARCHAR(30)   NOT NULL,
+    year           INT           NOT NULL,
+    licence_plate  VARCHAR(15)   NOT NULL,
+    daily_rate     DECIMAL(10,2) NOT NULL,
+    status         VARCHAR(15)   NOT NULL DEFAULT 'Available',
+    mileage        INT           NOT NULL,
+    fuel_level     INT           NOT NULL,
+    CONSTRAINT pk_car PRIMARY KEY (car_id),
+    CONSTRAINT uq_car_licence_plate UNIQUE (licence_plate),
+    CONSTRAINT fk_car_category FOREIGN KEY (category_id) REFERENCES CATEGORY (category_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_car_branch FOREIGN KEY (branch_id) REFERENCES BRANCH (branch_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT ck_car_daily_rate CHECK (daily_rate > 0),
+    CONSTRAINT ck_car_status CHECK (status IN ('Available', 'Rented', 'Maintenance')),
+    CONSTRAINT ck_car_mileage CHECK (mileage >= 0),
+    CONSTRAINT ck_car_fuel CHECK (fuel_level BETWEEN 0 AND 100)
+);
+
+-- ---------- Step 3: BOOKING (bridge between CUSTOMER and CAR) ----------
+
+CREATE TABLE BOOKING (
+    booking_id          INT           NOT NULL AUTO_INCREMENT,
+    customer_id         INT           NOT NULL,
+    car_id              INT           NOT NULL,
+    insurance_id        INT           NOT NULL,
+    employee_id         INT           NULL,      -- NULL until the car is picked up
+    pickup_date         DATE          NOT NULL,
+    return_date         DATE          NOT NULL,
+    actual_return_date  DATE          NULL,      -- NULL until the car is returned
+    total_cost          DECIMAL(10,2) NOT NULL,
+    fuel_level_pickup   INT           NOT NULL,
+    fuel_level_return   INT           NULL,      -- NULL until the car is returned
+    CONSTRAINT pk_booking PRIMARY KEY (booking_id),
+    CONSTRAINT fk_booking_customer FOREIGN KEY (customer_id) REFERENCES CUSTOMER (customer_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_booking_car FOREIGN KEY (car_id) REFERENCES CAR (car_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_booking_insurance FOREIGN KEY (insurance_id) REFERENCES INSURANCE (insurance_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT fk_booking_employee FOREIGN KEY (employee_id) REFERENCES EMPLOYEE (employee_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT ck_booking_dates CHECK (return_date >= pickup_date),
+    CONSTRAINT ck_booking_cost CHECK (total_cost >= 0),
+    CONSTRAINT ck_booking_fuel_pickup CHECK (fuel_level_pickup BETWEEN 0 AND 100),
+    CONSTRAINT ck_booking_fuel_return CHECK (fuel_level_return BETWEEN 0 AND 100)
+);
+
+-- ---------- Step 4: tables that point to BOOKING ----------
+
+CREATE TABLE PAYMENT (
+    payment_id      INT           NOT NULL AUTO_INCREMENT,
+    booking_id      INT           NOT NULL,
+    amount          DECIMAL(10,2) NOT NULL,
+    payment_date    DATE          NOT NULL,
+    payment_method  VARCHAR(15)   NOT NULL,
+    status          VARCHAR(15)   NOT NULL,
+    CONSTRAINT pk_payment PRIMARY KEY (payment_id),
+    CONSTRAINT fk_payment_booking FOREIGN KEY (booking_id) REFERENCES BOOKING (booking_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT ck_payment_amount CHECK (amount > 0),
+    CONSTRAINT ck_payment_method CHECK (payment_method IN ('Cash', 'Card', 'Bank Transfer')),
+    CONSTRAINT ck_payment_status CHECK (status IN ('Paid', 'Pending', 'Refunded'))
+);
+
+CREATE TABLE DAMAGE (
+    damage_id              INT           NOT NULL AUTO_INCREMENT,
+    booking_id             INT           NOT NULL,
+    report_date            DATE          NOT NULL,
+    damage_description     VARCHAR(200)  NOT NULL,
+    severity               VARCHAR(10)   NOT NULL,
+    estimated_repair_cost  DECIMAL(10,2) NOT NULL,
+    CONSTRAINT pk_damage PRIMARY KEY (damage_id),
+    CONSTRAINT fk_damage_booking FOREIGN KEY (booking_id) REFERENCES BOOKING (booking_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT ck_damage_severity CHECK (severity IN ('Minor', 'Moderate', 'Major')),
+    CONSTRAINT ck_damage_cost CHECK (estimated_repair_cost >= 0)
+);
+
+CREATE TABLE REVIEW (
+    review_id    INT           NOT NULL AUTO_INCREMENT,
+    booking_id   INT           NOT NULL,
+    rating       INT           NOT NULL,
+    comment      VARCHAR(300)  NULL,
+    review_date  DATE          NOT NULL,
+    CONSTRAINT pk_review PRIMARY KEY (review_id),
+    CONSTRAINT uq_review_booking UNIQUE (booking_id),        -- makes it 1:1 with BOOKING
+    CONSTRAINT fk_review_booking FOREIGN KEY (booking_id) REFERENCES BOOKING (booking_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT ck_review_rating CHECK (rating BETWEEN 1 AND 5)
+);
+
+-- ---------- Step 5: table that points to CAR ----------
+
+CREATE TABLE MAINTENANCE (
+    maintenance_id      INT           NOT NULL AUTO_INCREMENT,
+    car_id              INT           NOT NULL,
+    maintenance_date    DATE          NOT NULL,
+    maintenance_type    VARCHAR(30)   NOT NULL,
+    mileage_at_service  INT           NOT NULL,
+    notes               VARCHAR(200)  NULL,
+    next_due_date       DATE          NOT NULL,
+    CONSTRAINT pk_maintenance PRIMARY KEY (maintenance_id),
+    CONSTRAINT fk_maintenance_car FOREIGN KEY (car_id) REFERENCES CAR (car_id)
+        ON DELETE RESTRICT ON UPDATE RESTRICT,
+    CONSTRAINT ck_maintenance_mileage CHECK (mileage_at_service >= 0),
+    CONSTRAINT ck_maintenance_due CHECK (next_due_date > maintenance_date)
+);
+
+-- ==========================================================================
+-- 2. DML - Section 4.1: adding new data (1402 rows in total).
+--    Inserted parents first, in the same order the tables were created.
+--    IDs are not written: AUTO_INCREMENT numbers the rows 1, 2, 3, ...
+--    All amounts are in SAR.
+--    The first rows of each table (for example bookings 1, 2 and 3) are the
+--    ones used in the examples of sections 4.2 and 4.3.
+-- ==========================================================================
+
+-- CUSTOMER: 150 rows
+INSERT INTO CUSTOMER (national_id, first_name, last_name, email, phone, address, driver_licence_number, driver_licence_expiry) VALUES
+('1098765432', 'Ahmed', 'Al-Harbi', 'ahmed.harbi@mail.com', '0551234567', 'Al Aziziyah, Madinah', 'DL-10001', '2029-05-10'),
+('1087654321', 'Sara', 'Al-Qahtani', 'sara.qahtani@mail.com', '0559876543', 'Al Rawdah, Jeddah', 'DL-10002', '2028-11-20'),
+('1076543210', 'Khalid', 'Al-Otaibi', 'khalid.otaibi@mail.com', '0553456789', 'Al Olaya, Riyadh', 'DL-10003', '2030-02-15'),
+('2789328792', 'Lama', 'Al-Hazmi', 'lama.hazmi@mail.com', '0537421809', 'Al Nur, Dammam', 'DL-20003', '2030-09-01'),
+('1908100339', 'Ghada', 'Al-Omari', 'ghada.omari@mail.com', '0507579383', 'Al Khalidiyah, Abha', 'DL-20004', '2029-10-20'),
+('1746814538', 'Ahmed', 'Al-Sulami', 'ahmed.sulami@mail.com', '0560191614', 'Al Faisaliyah, Dammam', 'DL-20005', '2027-02-04'),
+('1307666193', 'Aljouhara', 'Al-Harbi', 'aljouhara.harbi@mail.com', '0565145061', 'Al Safa, Jeddah', 'DL-20006', '2030-12-18'),
+('1772837832', 'Saud', 'Al-Harbi', 'saud.harbi@mail.com', '0586166304', 'Al Shawqiyah, Makkah', 'DL-20007', '2031-12-18'),
+('1699102374', 'Mohammed', 'Al-Dosari', 'mohammed.dosari@mail.com', '0509546111', 'Al Naeem, Jeddah', 'DL-20008', '2030-07-27'),
+('2597297926', 'Ibrahim', 'Al-Harbi', 'ibrahim.harbi@mail.com', '0542439332', 'Al Muwazafin, Abha', 'DL-20009', '2030-02-08'),
+('2791601108', 'Yousef', 'Al-Sulami', 'yousef.sulami@mail.com', '0563646974', 'Al Aziziyah, Makkah', 'DL-20010', '2031-01-15'),
+('1789914330', 'Faisal', 'Al-Zahrani', 'faisal.zahrani@mail.com', '0534673002', 'Al Nakheel, Riyadh', 'DL-20011', '2029-12-23'),
+('1527589290', 'Hind', 'Al-Zahrani', 'hind.zahrani@mail.com', '0507540091', 'Al Faisaliyah, Dammam', 'DL-20012', '2031-02-05'),
+('1117850255', 'Mansour', 'Al-Subaie', 'mansour.subaie@mail.com', '0537160790', 'Al Naseem, Makkah', 'DL-20013', '2029-02-15'),
+('1111465697', 'Shahad', 'Al-Harbi', 'shahad.harbi@mail.com', '0597818804', 'Al Awali, Makkah', 'DL-20014', '2029-09-11'),
+('1797405429', 'Mohammed', 'Al-Mutairi', 'mohammed.mutairi@mail.com', '0558257735', 'Al Mazruiyah, Dammam', 'DL-20015', '2028-02-11'),
+('1363953227', 'Asma', 'Al-Rashidi', 'asma.rashidi@mail.com', '0570142177', 'Al Malqa, Riyadh', 'DL-20016', '2031-08-29'),
+('2597510490', 'Noura', 'Al-Juhani', 'noura.juhani@mail.com', '0569549026', 'Al Shati, Dammam', 'DL-20017', '2027-02-20'),
+('1017185133', 'Rakan', 'Al-Mutairi', 'rakan.mutairi@mail.com', '0594207802', 'Al Hamra, Jeddah', 'DL-20018', '2031-05-14'),
+('1631662773', 'Waleed', 'Al-Hazmi', 'waleed.hazmi@mail.com', '0506898575', 'Al Mansak, Abha', 'DL-20019', '2027-07-22'),
+('1336148540', 'Mona', 'Al-Thaqafi', 'mona.thaqafi@mail.com', '0578107586', 'Al Yasmin, Riyadh', 'DL-20020', '2027-02-28'),
+('2028527288', 'Hamad', 'Al-Otaibi', 'hamad.otaibi@mail.com', '0597913788', 'Al Sahafa, Riyadh', 'DL-20021', '2030-08-01'),
+('2469342884', 'Majed', 'Al-Faifi', 'majed.faifi@mail.com', '0593681809', 'Al Faisaliyah, Dammam', 'DL-20022', '2030-01-07'),
+('2891712187', 'Abdullah', 'Al-Faifi', 'abdullah.faifi@mail.com', '0586437725', 'Al Nur, Dammam', 'DL-20023', '2029-12-11'),
+('1690420032', 'Hassan', 'Al-Ghamdi', 'hassan.ghamdi@mail.com', '0550455397', 'Al Khalidiyah, Madinah', 'DL-20024', '2031-02-05'),
+('2386066892', 'Shahad', 'Al-Ghamdi', 'shahad.ghamdi@mail.com', '0558383899', 'Al Safa, Jeddah', 'DL-20025', '2031-02-26'),
+('1595333123', 'Asma', 'Al-Malki', 'asma.malki@mail.com', '0541461668', 'Al Mansak, Abha', 'DL-20026', '2028-02-15'),
+('1139551858', 'Sara', 'Al-Omari', 'sara.omari@mail.com', '0551710089', 'Al Naseem, Makkah', 'DL-20027', '2027-10-28'),
+('1322419027', 'Yousef', 'Al-Shehri', 'yousef.shehri@mail.com', '0531567685', 'Al Shati, Dammam', 'DL-20028', '2030-05-15'),
+('1326755639', 'Nawaf', 'Al-Harbi', 'nawaf.harbi@mail.com', '0541805169', 'Al Aziziyah, Makkah', 'DL-20029', '2029-10-29'),
+('2412625856', 'Shahad', 'Al-Subaie', 'shahad.subaie@mail.com', '0546321547', 'Al Aziziyah, Madinah', 'DL-20030', '2031-12-24'),
+('1344536928', 'Waleed', 'Al-Omari', 'waleed.omari@mail.com', '0536873169', 'Al Aziziyah, Madinah', 'DL-20031', '2030-06-14'),
+('1476803601', 'Saud', 'Al-Khaldi', 'saud.khaldi@mail.com', '0564458886', 'Al Awali, Makkah', 'DL-20032', '2030-07-30'),
+('1890626727', 'Lama', 'Al-Omari', 'lama.omari@mail.com', '0506764869', 'Al Nakheel, Riyadh', 'DL-20033', '2029-12-22'),
+('2844003902', 'Ziyad', 'Al-Asmari', 'ziyad.asmari@mail.com', '0586056095', 'Quba, Madinah', 'DL-20034', '2029-05-29'),
+('1081723910', 'Amal', 'Al-Anazi', 'amal.anazi@mail.com', '0587130582', 'Al Uyun, Madinah', 'DL-20035', '2029-06-25'),
+('2794965824', 'Fahad', 'Al-Sulami', 'fahad.sulami@mail.com', '0543718489', 'Al Nakheel, Riyadh', 'DL-20036', '2028-07-10'),
+('1433383000', 'Ghada', 'Al-Sulami', 'ghada.sulami@mail.com', '0564609013', 'Al Shawqiyah, Makkah', 'DL-20037', '2027-05-29'),
+('1835775355', 'Omar', 'Al-Sulami', 'omar.sulami@mail.com', '0592117937', 'Al Mazruiyah, Dammam', 'DL-20038', '2029-03-09'),
+('1954826591', 'Nasser', 'Al-Malki', 'nasser.malki@mail.com', '0595181699', 'Al Nur, Dammam', 'DL-20039', '2028-09-04'),
+('2391475423', 'Ahmed', 'Al-Otaibi', 'ahmed.otaibi@mail.com', '0575515799', 'Al Khalidiyah, Abha', 'DL-20040', '2029-06-16'),
+('2536831550', 'Jawaher', 'Al-Shammari', 'jawaher.shammari@mail.com', '0576963956', 'Al Aziziyah, Makkah', 'DL-20041', '2031-09-09'),
+('1217403808', 'Shahad', 'Al-Yami', 'shahad.yami@mail.com', '0549406198', 'Al Sahafa, Riyadh', 'DL-20042', '2027-06-22'),
+('2151021633', 'Ali', 'Al-Otaibi', 'ali.otaibi@mail.com', '0598576555', 'Al Mansak, Abha', 'DL-20043', '2029-10-08'),
+('1906506178', 'Maha', 'Al-Hazmi', 'maha.hazmi@mail.com', '0508501662', 'Al Safa, Jeddah', 'DL-20044', '2030-07-24'),
+('1536684407', 'Talal', 'Al-Sulami', 'talal.sulami@mail.com', '0561422070', 'Al Naseem, Makkah', 'DL-20045', '2031-06-28'),
+('1325393979', 'Abdullah', 'Al-Subaie', 'abdullah.subaie@mail.com', '0557246248', 'Al Naseem, Makkah', 'DL-20046', '2031-10-14'),
+('2581736032', 'Sultan', 'Al-Asmari', 'sultan.asmari@mail.com', '0588840307', 'Al Yasmin, Riyadh', 'DL-20047', '2031-06-20'),
+('2926252482', 'Ibrahim', 'Al-Thaqafi', 'ibrahim.thaqafi@mail.com', '0568802920', 'Al Safa, Jeddah', 'DL-20048', '2031-08-11'),
+('2498177198', 'Fahad', 'Al-Otaibi', 'fahad.otaibi@mail.com', '0560363173', 'Sultanah, Madinah', 'DL-20049', '2029-04-26'),
+('1454618471', 'Jawaher', 'Al-Asmari', 'jawaher.asmari@mail.com', '0571216717', 'Al Khalidiyah, Madinah', 'DL-20050', '2030-12-28'),
+('2917039246', 'Amal', 'Al-Mutairi', 'amal.mutairi@mail.com', '0565681433', 'Al Faisaliyah, Dammam', 'DL-20051', '2028-11-05'),
+('2576112912', 'Mansour', 'Al-Anazi', 'mansour.anazi@mail.com', '0542360791', 'Quba, Madinah', 'DL-20052', '2027-03-08'),
+('2615682326', 'Majed', 'Al-Ghamdi', 'majed.ghamdi@mail.com', '0595690695', 'Al Naeem, Jeddah', 'DL-20053', '2029-12-21'),
+('2354718638', 'Mohammed', 'Al-Anazi', 'mohammed.anazi@mail.com', '0574192484', 'Al Aziziyah, Makkah', 'DL-20054', '2028-12-23'),
+('1938390312', 'Ghada', 'Al-Faifi', 'ghada.faifi@mail.com', '0557965515', 'Al Yasmin, Riyadh', 'DL-20055', '2031-12-14'),
+('1398881842', 'Turki', 'Al-Amri', 'turki.amri@mail.com', '0579210453', 'Al Shawqiyah, Makkah', 'DL-20056', '2031-08-29'),
+('1706224699', 'Majed', 'Al-Shehri', 'majed.shehri@mail.com', '0502367028', 'Al Faisaliyah, Dammam', 'DL-20057', '2030-03-12'),
+('2824395002', 'Sara', 'Al-Shehri', 'sara.shehri@mail.com', '0587917569', 'Al Muwazafin, Abha', 'DL-20058', '2031-04-02'),
+('2766191858', 'Noura', 'Al-Shammari', 'noura.shammari@mail.com', '0586050496', 'Al Khalidiyah, Abha', 'DL-20059', '2030-05-08'),
+('1317386071', 'Hassan', 'Al-Shammari', 'hassan.shammari@mail.com', '0558463158', 'Al Shati, Dammam', 'DL-20060', '2028-03-30'),
+('2911182189', 'Mona', 'Al-Khaldi', 'mona.khaldi@mail.com', '0590434052', 'Al Khalidiyah, Madinah', 'DL-20061', '2029-07-10'),
+('1593040754', 'Jawaher', 'Al-Juhani', 'jawaher.juhani@mail.com', '0577273340', 'Al Hamra, Jeddah', 'DL-20062', '2031-09-13'),
+('1283833014', 'Waleed', 'Al-Asmari', 'waleed.asmari@mail.com', '0574625761', 'Al Safa, Jeddah', 'DL-20063', '2031-10-31'),
+('1423844581', 'Mansour', 'Al-Ghamdi', 'mansour.ghamdi@mail.com', '0554234217', 'Al Khalidiyah, Madinah', 'DL-20064', '2029-12-17'),
+('1099484691', 'Faisal', 'Al-Faifi', 'faisal.faifi@mail.com', '0544332480', 'Al Safa, Jeddah', 'DL-20065', '2027-03-10'),
+('2070218557', 'Ghada', 'Al-Amri', 'ghada.amri@mail.com', '0508488829', 'Al Rawdah, Jeddah', 'DL-20066', '2030-05-30'),
+('2843478399', 'Reem', 'Al-Mutairi', 'reem.mutairi@mail.com', '0594039097', 'Al Hamra, Jeddah', 'DL-20067', '2027-11-07'),
+('2687401129', 'Lulwa', 'Al-Harbi', 'lulwa.harbi@mail.com', '0559204605', 'Al Shawqiyah, Makkah', 'DL-20068', '2031-04-17'),
+('1826432797', 'Shahad', 'Al-Asmari', 'shahad.asmari@mail.com', '0505675302', 'Al Shati, Dammam', 'DL-20069', '2027-10-24'),
+('1036821684', 'Hessa', 'Al-Faifi', 'hessa.faifi@mail.com', '0596109344', 'Sultanah, Madinah', 'DL-20070', '2031-10-18'),
+('2135459302', 'Ibrahim', 'Al-Rashidi', 'ibrahim.rashidi@mail.com', '0589059927', 'Al Shati, Dammam', 'DL-20071', '2029-02-19'),
+('1653282736', 'Talal', 'Al-Qahtani', 'talal.qahtani@mail.com', '0559747772', 'Al Shati, Dammam', 'DL-20072', '2030-01-11'),
+('1045490824', 'Talal', 'Al-Rashidi', 'talal.rashidi@mail.com', '0589341502', 'Al Khalidiyah, Abha', 'DL-20073', '2027-10-08'),
+('1056716548', 'Ibrahim', 'Al-Khaldi', 'ibrahim.khaldi@mail.com', '0504693703', 'Al Naeem, Jeddah', 'DL-20074', '2030-05-04'),
+('1466782884', 'Fahad', 'Al-Qahtani', 'fahad.qahtani@mail.com', '0577623487', 'Al Shati, Dammam', 'DL-20075', '2029-03-02'),
+('1145593200', 'Jawaher', 'Al-Malki', 'jawaher.malki@mail.com', '0599041385', 'Al Mansak, Abha', 'DL-20076', '2031-05-06'),
+('2161670765', 'Nawaf', 'Al-Mutairi', 'nawaf.mutairi@mail.com', '0567432637', 'Al Hamra, Jeddah', 'DL-20077', '2030-09-24'),
+('1562794840', 'Ibrahim', 'Al-Faifi', 'ibrahim.faifi@mail.com', '0581516406', 'Al Mazruiyah, Dammam', 'DL-20078', '2029-08-18'),
+('1005559442', 'Hassan', 'Al-Anazi', 'hassan.anazi@mail.com', '0596955093', 'Al Aziziyah, Madinah', 'DL-20079', '2030-06-25'),
+('2141776602', 'Rana', 'Al-Rashidi', 'rana.rashidi@mail.com', '0564757029', 'Al Hamra, Jeddah', 'DL-20080', '2028-04-12'),
+('1380860387', 'Sultan', 'Al-Sulami', 'sultan.sulami@mail.com', '0539854510', 'Al Malqa, Riyadh', 'DL-20081', '2030-11-25'),
+('1322597945', 'Sara', 'Al-Sulami', 'sara.sulami@mail.com', '0584587335', 'Al Malqa, Riyadh', 'DL-20082', '2029-11-18'),
+('1141787029', 'Fahad', 'Al-Otaibi', 'fahad.otaibi2@mail.com', '0587054686', 'Al Nakheel, Riyadh', 'DL-20083', '2029-01-23'),
+('1539296294', 'Aljouhara', 'Al-Subaie', 'aljouhara.subaie@mail.com', '0542369432', 'Al Khalidiyah, Madinah', 'DL-20084', '2030-04-14'),
+('2464662021', 'Wejdan', 'Al-Zahrani', 'wejdan.zahrani@mail.com', '0503458165', 'Sultanah, Madinah', 'DL-20085', '2031-10-19'),
+('2147436962', 'Amal', 'Al-Shehri', 'amal.shehri@mail.com', '0583842721', 'Al Shawqiyah, Makkah', 'DL-20086', '2031-12-09'),
+('1250499246', 'Maha', 'Al-Rashidi', 'maha.rashidi@mail.com', '0565317358', 'Al Sahafa, Riyadh', 'DL-20087', '2027-04-15'),
+('1410257236', 'Nasser', 'Al-Otaibi', 'nasser.otaibi@mail.com', '0590658680', 'Al Naeem, Jeddah', 'DL-20088', '2030-06-17'),
+('2434379020', 'Fatimah', 'Al-Balawi', 'fatimah.balawi@mail.com', '0548114508', 'Al Olaya, Riyadh', 'DL-20089', '2029-11-19'),
+('1150843764', 'Hessa', 'Al-Harbi', 'hessa.harbi@mail.com', '0537664900', 'Al Aziziyah, Makkah', 'DL-20090', '2028-04-10'),
+('2845754415', 'Hassan', 'Al-Juhani', 'hassan.juhani@mail.com', '0534532302', 'Al Shawqiyah, Makkah', 'DL-20091', '2030-10-25'),
+('2122552600', 'Hamad', 'Al-Shehri', 'hamad.shehri@mail.com', '0588061583', 'Quba, Madinah', 'DL-20092', '2028-10-19'),
+('1956737624', 'Faisal', 'Al-Yami', 'faisal.yami@mail.com', '0536525802', 'Al Muwazafin, Abha', 'DL-20093', '2030-09-18'),
+('1399576891', 'Talal', 'Al-Omari', 'talal.omari@mail.com', '0537676683', 'Al Faisaliyah, Dammam', 'DL-20094', '2029-11-21'),
+('2749090528', 'Abdullah', 'Al-Faifi', 'abdullah.faifi2@mail.com', '0595495378', 'Al Faisaliyah, Dammam', 'DL-20095', '2031-11-12'),
+('1322118441', 'Fahad', 'Al-Asmari', 'fahad.asmari@mail.com', '0540548573', 'Al Awali, Makkah', 'DL-20096', '2031-11-08'),
+('2431187731', 'Reem', 'Al-Dosari', 'reem.dosari@mail.com', '0590812521', 'Al Olaya, Riyadh', 'DL-20097', '2028-12-09'),
+('1629609771', 'Saleh', 'Al-Shammari', 'saleh.shammari@mail.com', '0533853866', 'Al Uyun, Madinah', 'DL-20098', '2030-12-04'),
+('2933222970', 'Hassan', 'Al-Omari', 'hassan.omari@mail.com', '0544145995', 'Al Malqa, Riyadh', 'DL-20099', '2027-01-17'),
+('1546321465', 'Faisal', 'Al-Thaqafi', 'faisal.thaqafi@mail.com', '0584728115', 'Al Naseem, Makkah', 'DL-20100', '2028-04-26'),
+('1414173763', 'Maha', 'Al-Yami', 'maha.yami@mail.com', '0589371565', 'Al Sahafa, Riyadh', 'DL-20101', '2029-06-21'),
+('2093065294', 'Fatimah', 'Al-Anazi', 'fatimah.anazi@mail.com', '0586451918', 'Al Mansak, Abha', 'DL-20102', '2029-07-17'),
+('2050950271', 'Hamad', 'Al-Otaibi', 'hamad.otaibi2@mail.com', '0572785790', 'Al Rawdah, Jeddah', 'DL-20103', '2031-06-06'),
+('1810176389', 'Sara', 'Al-Rashidi', 'sara.rashidi@mail.com', '0557528611', 'Quba, Madinah', 'DL-20104', '2030-08-22'),
+('2716720550', 'Wejdan', 'Al-Balawi', 'wejdan.balawi@mail.com', '0535688811', 'Al Sahafa, Riyadh', 'DL-20105', '2030-03-01'),
+('1218844533', 'Turki', 'Al-Otaibi', 'turki.otaibi@mail.com', '0587039728', 'Al Khalidiyah, Madinah', 'DL-20106', '2027-10-09'),
+('1298269916', 'Saud', 'Al-Faifi', 'saud.faifi@mail.com', '0503216248', 'Al Awali, Makkah', 'DL-20107', '2029-04-09'),
+('2806641348', 'Turki', 'Al-Asmari', 'turki.asmari@mail.com', '0536573829', 'Al Awali, Makkah', 'DL-20108', '2029-03-18'),
+('2943516765', 'Asma', 'Al-Shammari', 'asma.shammari@mail.com', '0585710480', 'Al Naeem, Jeddah', 'DL-20109', '2029-02-21'),
+('2315055738', 'Abeer', 'Al-Subaie', 'abeer.subaie@mail.com', '0590569109', 'Al Malqa, Riyadh', 'DL-20110', '2029-01-18'),
+('2439905271', 'Lulwa', 'Al-Thaqafi', 'lulwa.thaqafi@mail.com', '0570134946', 'Al Khalidiyah, Abha', 'DL-20111', '2029-04-03'),
+('1163450522', 'Omar', 'Al-Shammari', 'omar.shammari@mail.com', '0564070691', 'Al Aziziyah, Makkah', 'DL-20112', '2028-11-27'),
+('1939807651', 'Asma', 'Al-Thaqafi', 'asma.thaqafi@mail.com', '0541726761', 'Al Mazruiyah, Dammam', 'DL-20113', '2031-02-13'),
+('2811648131', 'Faisal', 'Al-Ghamdi', 'faisal.ghamdi@mail.com', '0585821247', 'Al Faisaliyah, Dammam', 'DL-20114', '2029-06-03'),
+('2766871829', 'Talal', 'Al-Dosari', 'talal.dosari@mail.com', '0573052569', 'Al Naseem, Makkah', 'DL-20115', '2029-07-16'),
+('2592765173', 'Hind', 'Al-Yami', 'hind.yami@mail.com', '0565690414', 'Al Shati, Dammam', 'DL-20116', '2031-01-07'),
+('1826876713', 'Hamad', 'Al-Rashidi', 'hamad.rashidi@mail.com', '0549148205', 'Al Aziziyah, Makkah', 'DL-20117', '2030-02-03'),
+('2275413233', 'Maha', 'Al-Subaie', 'maha.subaie@mail.com', '0571239255', 'Al Olaya, Riyadh', 'DL-20118', '2031-06-01'),
+('2135028444', 'Ziyad', 'Al-Balawi', 'ziyad.balawi@mail.com', '0568247140', 'Al Nakheel, Riyadh', 'DL-20119', '2029-11-08'),
+('1829182894', 'Nasser', 'Al-Juhani', 'nasser.juhani@mail.com', '0560658377', 'Al Khalidiyah, Abha', 'DL-20120', '2028-12-08'),
+('2953181914', 'Hamad', 'Al-Omari', 'hamad.omari@mail.com', '0501913545', 'Al Rawdah, Jeddah', 'DL-20121', '2030-09-26'),
+('1069288168', 'Fatimah', 'Al-Otaibi', 'fatimah.otaibi@mail.com', '0541859731', 'Al Shati, Dammam', 'DL-20122', '2029-09-22'),
+('2088124453', 'Yousef', 'Al-Otaibi', 'yousef.otaibi@mail.com', '0562826097', 'Al Shawqiyah, Makkah', 'DL-20123', '2027-12-14'),
+('1011440602', 'Omar', 'Al-Faifi', 'omar.faifi@mail.com', '0549891051', 'Obhur, Jeddah', 'DL-20124', '2031-09-03'),
+('2535603409', 'Saleh', 'Al-Rashidi', 'saleh.rashidi@mail.com', '0578585736', 'Al Safa, Jeddah', 'DL-20125', '2027-11-04'),
+('2735239498', 'Hamad', 'Al-Anazi', 'hamad.anazi@mail.com', '0569024314', 'Al Shawqiyah, Makkah', 'DL-20126', '2031-02-23'),
+('1381183730', 'Hamad', 'Al-Sulami', 'hamad.sulami@mail.com', '0588255116', 'Obhur, Jeddah', 'DL-20127', '2031-06-06'),
+('2364891700', 'Fatimah', 'Al-Mutairi', 'fatimah.mutairi@mail.com', '0590616221', 'Al Safa, Jeddah', 'DL-20128', '2031-12-04'),
+('2522250332', 'Maha', 'Al-Mutairi', 'maha.mutairi@mail.com', '0557551421', 'Al Hamra, Jeddah', 'DL-20129', '2030-10-17'),
+('2529148889', 'Khalid', 'Al-Ghamdi', 'khalid.ghamdi@mail.com', '0598411301', 'Al Sahafa, Riyadh', 'DL-20130', '2028-01-16'),
+('1479759770', 'Majed', 'Al-Subaie', 'majed.subaie@mail.com', '0552707968', 'Al Uyun, Madinah', 'DL-20131', '2027-11-30'),
+('2300367917', 'Abdullah', 'Al-Shehri', 'abdullah.shehri@mail.com', '0502502405', 'Al Sahafa, Riyadh', 'DL-20132', '2030-02-24'),
+('2495252999', 'Nawaf', 'Al-Thaqafi', 'nawaf.thaqafi@mail.com', '0586897457', 'Al Naeem, Jeddah', 'DL-20133', '2031-10-13'),
+('2884253896', 'Fatimah', 'Al-Shehri', 'fatimah.shehri@mail.com', '0545410578', 'Al Khalidiyah, Madinah', 'DL-20134', '2031-03-07'),
+('2076479970', 'Dana', 'Al-Omari', 'dana.omari@mail.com', '0535770204', 'Al Naseem, Makkah', 'DL-20135', '2027-04-13'),
+('1396043816', 'Omar', 'Al-Anazi', 'omar.anazi@mail.com', '0578017724', 'Al Sahafa, Riyadh', 'DL-20136', '2029-10-27'),
+('1742344217', 'Ali', 'Al-Dosari', 'ali.dosari@mail.com', '0563008579', 'Al Khalidiyah, Abha', 'DL-20137', '2030-08-12'),
+('1144644294', 'Faisal', 'Al-Sulami', 'faisal.sulami@mail.com', '0540666094', 'Al Nur, Dammam', 'DL-20138', '2028-04-05'),
+('2002733912', 'Talal', 'Al-Thaqafi', 'talal.thaqafi@mail.com', '0585742041', 'Al Nakheel, Riyadh', 'DL-20139', '2027-04-22'),
+('2705143871', 'Mohammed', 'Al-Shammari', 'mohammed.shammari@mail.com', '0501807834', 'Al Naeem, Jeddah', 'DL-20140', '2029-01-15'),
+('2615054886', 'Ibrahim', 'Al-Rashidi', 'ibrahim.rashidi2@mail.com', '0556371166', 'Al Nur, Dammam', 'DL-20141', '2031-04-11'),
+('2986081320', 'Asma', 'Al-Hazmi', 'asma.hazmi@mail.com', '0542849540', 'Al Mansak, Abha', 'DL-20142', '2029-07-24'),
+('1734081047', 'Khalid', 'Al-Rashidi', 'khalid.rashidi@mail.com', '0592679363', 'Al Muwazafin, Abha', 'DL-20143', '2029-04-17'),
+('1309760616', 'Abdullah', 'Al-Otaibi', 'abdullah.otaibi@mail.com', '0599133795', 'Al Mansak, Abha', 'DL-20144', '2028-11-18'),
+('1896634014', 'Mansour', 'Al-Harbi', 'mansour.harbi@mail.com', '0593563765', 'Al Naeem, Jeddah', 'DL-20145', '2027-02-17'),
+('1778768613', 'Noura', 'Al-Shammari', 'noura.shammari2@mail.com', '0563997634', 'Al Naeem, Jeddah', 'DL-20146', '2031-04-27'),
+('2960656419', 'Omar', 'Al-Hazmi', 'omar.hazmi@mail.com', '0583643607', 'Al Awali, Makkah', 'DL-20147', '2031-08-09'),
+('2195597448', 'Hamad', 'Al-Omari', 'hamad.omari2@mail.com', '0588202958', 'Al Uyun, Madinah', 'DL-20148', '2031-03-31'),
+('2527746219', 'Hind', 'Al-Subaie', 'hind.subaie@mail.com', '0507788790', 'Al Nakheel, Riyadh', 'DL-20149', '2029-06-04');
+
+-- CATEGORY: 5 rows
+INSERT INTO CATEGORY (category_name, seats, description) VALUES
+('Economy', 5, 'Small cars with low fuel use'),
+('SUV', 7, 'Large cars for families and long trips'),
+('Luxury', 5, NULL),
+('Sedan', 5, 'Mid-size cars for business and city trips'),
+('Van', 12, 'Vans for groups and big families');
+
+-- BRANCH: 6 rows
+INSERT INTO BRANCH (branch_name, city, address, phone) VALUES
+('Madinah Main', 'Madinah', 'King Abdullah Rd', '0148000001'),
+('Jeddah Airport', 'Jeddah', 'King Abdulaziz Airport', '0128000002'),
+('Riyadh Olaya', 'Riyadh', 'Olaya St', '0118000003'),
+('Dammam Corniche', 'Dammam', 'Prince Turki St', '0138000004'),
+('Makkah Al Awali', 'Makkah', 'Third Ring Rd', '0128000005'),
+('Abha Center', 'Abha', 'King Faisal Rd', '0178000006');
+
+-- INSURANCE: 4 rows - Premium has no bookings yet
+INSERT INTO INSURANCE (plan_name, daily_price, coverage_details, deductible_amount) VALUES
+('Basic', 30.00, 'Third-party damage only', 2000.00),
+('Standard', 50.00, 'Third-party and collision damage', 1000.00),
+('Full', 90.00, 'All damage including theft and glass', 0.00),
+('Premium', 120.00, 'Full cover plus a replacement car', 0.00);
+
+-- EMPLOYEE: 19 rows
+INSERT INTO EMPLOYEE (branch_id, first_name, last_name, job_title, phone, email, hire_date) VALUES
+(1, 'Faisal', 'Al-Ghamdi', 'Branch Manager', '0501112233', 'faisal@carrental.com', '2022-03-01'),
+(2, 'Noura', 'Al-Zahrani', 'Rental Agent', '0502223344', 'noura@carrental.com', '2023-06-15'),
+(3, 'Omar', 'Al-Shehri', 'Rental Agent', '0503334455', 'omar@carrental.com', '2024-01-10'),
+(1, 'Khalid', 'Al-Otaibi', 'Rental Agent', '0500482536', 'khalid.otaibi@carrental.com', '2021-09-05'),
+(2, 'Rakan', 'Al-Zahrani', 'Branch Manager', '0505988085', 'rakan.zahrani@carrental.com', '2019-04-14'),
+(2, 'Sara', 'Al-Sulami', 'Rental Agent', '0506249332', 'sara.sulami@carrental.com', '2022-11-01'),
+(3, 'Mohammed', 'Al-Ghamdi', 'Branch Manager', '0501034070', 'mohammed.ghamdi@carrental.com', '2020-02-09'),
+(3, 'Wejdan', 'Al-Yami', 'Rental Agent', '0500453955', 'wejdan.yami@carrental.com', '2023-03-20'),
+(4, 'Ali', 'Al-Dosari', 'Branch Manager', '0507507949', 'ali.dosari@carrental.com', '2021-01-17'),
+(4, 'Dana', 'Al-Malki', 'Rental Agent', '0503839952', 'dana.malki@carrental.com', '2022-08-08'),
+(4, 'Mona', 'Al-Subaie', 'Rental Agent', '0507622927', 'mona.subaie@carrental.com', '2024-05-26'),
+(5, 'Waleed', 'Al-Balawi', 'Branch Manager', '0505353750', 'waleed.balawi@carrental.com', '2020-10-03'),
+(5, 'Saleh', 'Al-Asmari', 'Rental Agent', '0500189015', 'saleh.asmari@carrental.com', '2023-09-12'),
+(6, 'Abdullah', 'Al-Yami', 'Branch Manager', '0505798611', 'abdullah.yami@carrental.com', '2022-06-19'),
+(6, 'Bandar', 'Al-Hazmi', 'Rental Agent', '0504025074', 'bandar.hazmi@carrental.com', '2024-02-04'),
+(1, 'Ibrahim', 'Al-Malki', 'Accountant', '0500344400', 'ibrahim.malki@carrental.com', '2026-03-01'),
+(3, 'Nawaf', 'Al-Shammari', 'Accountant', '0506924212', 'nawaf.shammari@carrental.com', '2025-10-12'),
+(5, 'Saud', 'Al-Asmari', 'Accountant', '0508348978', 'saud.asmari@carrental.com', '2026-06-07'),
+(6, 'Talal', 'Al-Malki', 'Rental Agent', '0508477898', 'talal.malki@carrental.com', '2026-11-22');
+
+-- CAR: 60 rows - the last 4 cars are new and not rented yet
+INSERT INTO CAR (category_id, branch_id, make, model, year, licence_plate, daily_rate, status, mileage, fuel_level) VALUES
+(1, 1, 'Toyota', 'Yaris', 2023, 'ABC 1234', 150.00, 'Available', 25000, 80),
+(2, 2, 'Hyundai', 'Tucson', 2024, 'DEF 5678', 280.00, 'Available', 12000, 60),
+(3, 3, 'Mercedes', 'E-Class', 2025, 'GHI 9012', 600.00, 'Rented', 5000, 100),
+(4, 4, 'Toyota', 'Camry', 2024, 'NAN 5932', 210.00, 'Available', 33268, 60),
+(4, 5, 'Hyundai', 'Sonata', 2024, 'NZJ 7020', 220.00, 'Available', 34861, 80),
+(4, 6, 'Hyundai', 'Sonata', 2024, 'DTZ 4712', 210.00, 'Available', 34941, 60),
+(1, 1, 'Hyundai', 'Accent', 2022, 'RUZ 6076', 140.00, 'Available', 69653, 100),
+(2, 2, 'Hyundai', 'Tucson', 2025, 'EAG 7381', 270.00, 'Available', 18124, 90),
+(3, 3, 'BMW', '5 Series', 2025, 'BHD 8601', 620.00, 'Available', 18807, 90),
+(1, 4, 'Nissan', 'Sunny', 2025, 'RAA 4604', 145.00, 'Available', 14896, 100),
+(1, 5, 'Hyundai', 'Accent', 2022, 'NRH 9571', 140.00, 'Available', 65357, 80),
+(1, 6, 'Hyundai', 'Accent', 2025, 'HBS 1560', 140.00, 'Available', 17133, 70),
+(4, 1, 'Toyota', 'Camry', 2025, 'HXR 5248', 220.00, 'Available', 14295, 80),
+(4, 2, 'Toyota', 'Camry', 2025, 'ABN 7272', 220.00, 'Available', 17805, 90),
+(4, 3, 'Honda', 'Accord', 2023, 'HUX 1576', 230.00, 'Available', 46439, 80),
+(1, 4, 'Toyota', 'Yaris', 2024, 'DLH 4885', 150.00, 'Available', 30077, 60),
+(4, 5, 'Honda', 'Accord', 2022, 'TRX 1115', 240.00, 'Available', 67662, 90),
+(3, 6, 'BMW', '5 Series', 2022, 'EZL 1798', 610.00, 'Available', 67403, 80),
+(3, 1, 'BMW', '5 Series', 2023, 'RTG 3955', 610.00, 'Rented', 52276, 90),
+(4, 2, 'Honda', 'Accord', 2025, 'KVJ 8937', 220.00, 'Available', 12652, 60),
+(3, 3, 'Mercedes', 'E-Class', 2023, 'GJT 8664', 610.00, 'Available', 51790, 100),
+(2, 4, 'Toyota', 'RAV4', 2023, 'SBS 2099', 300.00, 'Rented', 49821, 70),
+(4, 5, 'Toyota', 'Camry', 2022, 'AKT 3375', 210.00, 'Available', 74510, 70),
+(5, 6, 'Hyundai', 'Staria', 2023, 'BEK 5696', 320.00, 'Available', 56680, 90),
+(1, 1, 'Nissan', 'Sunny', 2022, 'JDZ 3754', 145.00, 'Available', 69534, 100),
+(4, 2, 'Hyundai', 'Sonata', 2022, 'UGT 9322', 220.00, 'Available', 68455, 60),
+(2, 3, 'Kia', 'Sportage', 2022, 'BAJ 6501', 280.00, 'Available', 70215, 100),
+(5, 4, 'Hyundai', 'Staria', 2024, 'NNG 3628', 320.00, 'Available', 36857, 60),
+(4, 5, 'Toyota', 'Camry', 2023, 'LNN 5797', 210.00, 'Available', 55883, 70),
+(4, 6, 'Hyundai', 'Sonata', 2025, 'RLE 2977', 220.00, 'Maintenance', 17792, 80),
+(3, 1, 'Lexus', 'ES', 2024, 'LKX 5416', 550.00, 'Available', 37736, 80),
+(2, 2, 'Toyota', 'Land Cruiser', 2025, 'DGB 8115', 450.00, 'Available', 16468, 70),
+(2, 3, 'Toyota', 'Land Cruiser', 2023, 'JLV 1494', 450.00, 'Available', 49591, 80),
+(3, 4, 'Lexus', 'ES', 2024, 'JLJ 7231', 550.00, 'Available', 41884, 60),
+(1, 5, 'Toyota', 'Yaris', 2024, 'ARL 8685', 140.00, 'Rented', 30249, 60),
+(2, 6, 'Toyota', 'RAV4', 2025, 'XHV 8768', 310.00, 'Available', 19085, 80),
+(2, 1, 'Toyota', 'Land Cruiser', 2025, 'KRV 9821', 450.00, 'Available', 21910, 70),
+(1, 2, 'Hyundai', 'Accent', 2024, 'BUU 4002', 140.00, 'Available', 40408, 100),
+(4, 3, 'Honda', 'Accord', 2022, 'SBS 2611', 230.00, 'Rented', 76954, 90),
+(4, 4, 'Hyundai', 'Sonata', 2022, 'LVS 2850', 200.00, 'Available', 69908, 90),
+(1, 5, 'Toyota', 'Yaris', 2024, 'AHD 3625', 150.00, 'Available', 32317, 70),
+(1, 6, 'Kia', 'Pegas', 2024, 'ESS 7981', 130.00, 'Available', 32834, 60),
+(4, 1, 'Honda', 'Accord', 2025, 'RNV 5686', 240.00, 'Available', 14779, 90),
+(1, 2, 'Toyota', 'Yaris', 2024, 'VXL 8898', 150.00, 'Rented', 36367, 100),
+(1, 3, 'Toyota', 'Yaris', 2025, 'GSS 2587', 150.00, 'Available', 25648, 60),
+(2, 4, 'Toyota', 'Land Cruiser', 2025, 'LTX 7520', 460.00, 'Available', 11794, 80),
+(1, 5, 'Toyota', 'Yaris', 2024, 'BTD 3468', 150.00, 'Available', 39808, 100),
+(2, 6, 'Hyundai', 'Tucson', 2023, 'KGV 5834', 280.00, 'Available', 52284, 90),
+(5, 1, 'Toyota', 'Hiace', 2023, 'AAH 8912', 350.00, 'Maintenance', 48368, 70),
+(1, 2, 'Toyota', 'Yaris', 2024, 'DGJ 6453', 150.00, 'Available', 30170, 100),
+(1, 3, 'Kia', 'Pegas', 2022, 'BRG 7959', 120.00, 'Available', 63629, 100),
+(1, 4, 'Kia', 'Pegas', 2024, 'XTJ 1740', 130.00, 'Available', 34622, 90),
+(2, 5, 'Kia', 'Sportage', 2024, 'NUJ 2204', 270.00, 'Available', 27338, 90),
+(4, 6, 'Toyota', 'Camry', 2024, 'RBU 1667', 220.00, 'Available', 31590, 70),
+(5, 1, 'Hyundai', 'Staria', 2023, 'KHZ 6200', 320.00, 'Maintenance', 56349, 70),
+(2, 2, 'Toyota', 'Land Cruiser', 2024, 'KVD 2937', 440.00, 'Available', 30633, 70),
+(1, 3, 'Hyundai', 'Accent', 2026, 'UXX 6972', 140.00, 'Available', 103, 80),
+(1, 4, 'Hyundai', 'Accent', 2026, 'KKG 2472', 150.00, 'Available', 64, 90),
+(1, 5, 'Kia', 'Pegas', 2026, 'USE 5100', 130.00, 'Available', 137, 90),
+(2, 6, 'Kia', 'Sportage', 2026, 'GNT 1731', 270.00, 'Available', 292, 90);
+
+-- total_cost = days x (car daily_rate + insurance daily_price)
+-- BOOKING: 362 rows - the last 8 are future reservations, so employee_id is still NULL
+INSERT INTO BOOKING (customer_id, car_id, insurance_id, employee_id, pickup_date, return_date, actual_return_date, total_cost, fuel_level_pickup, fuel_level_return) VALUES
+(1, 1, 1, 1, '2026-11-01', '2026-11-04', '2026-11-04', 540.00, 100, 80),
+(2, 2, 2, 2, '2026-11-10', '2026-11-15', '2026-11-16', 1650.00, 100, 60),
+(3, 3, 3, 3, '2026-12-01', '2026-12-04', NULL, 2070.00, 100, NULL),
+(67, 49, 2, 4, '2025-07-10', '2025-07-16', '2025-07-16', 2400.00, 100, 90),
+(16, 3, 2, 8, '2025-03-06', '2025-03-09', '2025-03-09', 1950.00, 100, 70),
+(57, 37, 2, 4, '2026-07-11', '2026-07-16', '2026-07-16', 2500.00, 100, 60),
+(119, 31, 2, 1, '2026-11-12', '2026-11-22', '2026-11-22', 6000.00, 100, 50),
+(94, 24, 1, 14, '2026-03-18', '2026-03-20', '2026-03-20', 700.00, 100, 90),
+(56, 54, 1, 15, '2026-01-01', '2026-01-03', '2026-01-03', 500.00, 100, 90),
+(87, 2, 3, 6, '2026-01-19', '2026-01-23', '2026-01-23', 1480.00, 100, 60),
+(136, 10, 2, 11, '2026-06-27', '2026-06-28', '2026-06-28', 195.00, 100, 50),
+(109, 28, 3, 10, '2025-08-22', '2025-08-28', '2025-08-28', 2460.00, 100, 70),
+(143, 24, 3, 15, '2025-11-19', '2025-11-21', '2025-11-21', 820.00, 100, 60),
+(80, 12, 1, 14, '2025-12-20', '2025-12-22', '2025-12-22', 340.00, 100, 50),
+(94, 13, 2, 4, '2026-01-27', '2026-01-30', '2026-01-30', 810.00, 100, 40),
+(23, 29, 1, 12, '2026-01-03', '2026-01-07', '2026-01-07', 960.00, 100, 75),
+(89, 39, 1, 3, '2026-07-02', '2026-07-05', '2026-07-05', 780.00, 100, 70),
+(99, 8, 2, 2, '2025-11-10', '2025-11-14', '2025-11-15', 1280.00, 100, 50),
+(53, 27, 1, 7, '2026-06-11', '2026-06-21', '2026-06-22', 3100.00, 100, 85),
+(52, 26, 3, 5, '2026-09-06', '2026-09-08', '2026-09-08', 620.00, 100, 70),
+(58, 22, 2, 10, '2025-08-25', '2025-08-29', '2025-08-30', 1400.00, 100, 85),
+(21, 18, 2, 15, '2025-10-30', '2025-11-04', '2025-11-04', 3300.00, 100, 40),
+(131, 30, 2, 14, '2025-02-20', '2025-02-26', '2025-02-26', 1620.00, 100, 75),
+(96, 40, 1, 9, '2025-01-12', '2025-01-13', '2025-01-13', 230.00, 100, 70),
+(37, 2, 2, 5, '2026-05-12', '2026-05-19', '2026-05-20', 2310.00, 100, 40),
+(4, 29, 1, 13, '2026-06-27', '2026-07-02', '2026-07-03', 1200.00, 100, 100),
+(13, 42, 2, 15, '2025-04-14', '2025-04-18', '2025-04-18', 720.00, 100, 60),
+(58, 44, 2, 6, '2026-04-22', '2026-04-25', '2026-04-25', 600.00, 100, 100),
+(131, 39, 2, 3, '2025-02-24', '2025-03-01', '2025-03-01', 1400.00, 100, 60),
+(73, 37, 3, 4, '2025-06-01', '2025-06-04', '2025-06-04', 1620.00, 100, 85),
+(65, 1, 3, 1, '2025-08-23', '2025-08-26', '2025-08-26', 720.00, 100, 85),
+(75, 46, 2, 9, '2025-03-08', '2025-03-12', '2025-03-12', 2040.00, 100, 90),
+(143, 31, 1, 4, '2025-12-17', '2025-12-20', '2025-12-20', 1740.00, 100, 50),
+(73, 52, 1, 9, '2025-05-13', '2025-05-17', '2025-05-17', 640.00, 100, 80),
+(2, 25, 2, 4, '2026-06-16', '2026-06-20', '2026-06-20', 780.00, 100, 40),
+(101, 48, 1, 15, '2026-07-01', '2026-07-15', '2026-07-15', 4340.00, 100, 90),
+(112, 39, 2, 8, '2025-12-28', '2026-01-04', '2026-01-04', 1960.00, 100, 40),
+(137, 9, 3, 8, '2025-08-07', '2025-08-09', '2025-08-09', 1420.00, 100, 70),
+(23, 7, 3, 1, '2025-05-06', '2025-05-09', '2025-05-09', 690.00, 100, 90),
+(56, 18, 2, 15, '2026-08-22', '2026-09-05', '2026-09-05', 9240.00, 100, 100),
+(10, 39, 3, 7, '2025-12-03', '2025-12-09', '2025-12-09', 1920.00, 100, 70),
+(108, 12, 1, 15, '2025-05-03', '2025-05-06', '2025-05-06', 510.00, 100, 50),
+(28, 47, 1, 12, '2025-03-06', '2025-03-20', '2025-03-20', 2520.00, 100, 90),
+(121, 55, 2, 4, '2025-07-28', '2025-08-03', '2025-08-03', 2220.00, 100, 40),
+(125, 41, 3, 13, '2026-01-27', '2026-01-29', '2026-01-29', 480.00, 100, 70),
+(82, 10, 2, 9, '2026-04-02', '2026-04-06', '2026-04-06', 780.00, 100, 40),
+(34, 26, 3, 5, '2025-09-12', '2025-09-26', '2025-09-26', 4340.00, 100, 60),
+(31, 44, 2, 6, '2025-01-26', '2025-02-02', '2025-02-02', 1400.00, 100, 75),
+(52, 40, 1, 10, '2026-01-02', '2026-01-04', '2026-01-04', 460.00, 100, 40),
+(28, 55, 1, 1, '2026-07-21', '2026-07-27', '2026-07-27', 2100.00, 100, 90),
+(116, 30, 2, 15, '2025-01-19', '2025-01-26', '2025-01-26', 1890.00, 100, 80),
+(128, 4, 3, 10, '2026-10-27', '2026-10-28', '2026-10-28', 300.00, 100, 70),
+(6, 55, 1, 1, '2026-09-11', '2026-09-12', '2026-09-12', 350.00, 100, 100),
+(6, 21, 1, 7, '2025-12-30', '2026-01-13', '2026-01-13', 8960.00, 100, 75),
+(6, 5, 2, 12, '2025-04-14', '2025-04-21', '2025-04-21', 1890.00, 100, 50),
+(76, 39, 2, 8, '2026-03-14', '2026-03-19', '2026-03-19', 1400.00, 100, 70),
+(38, 37, 1, 4, '2025-11-09', '2025-11-14', '2025-11-14', 2400.00, 100, 75),
+(132, 22, 2, 9, '2026-06-25', '2026-06-29', '2026-06-29', 1400.00, 100, 85),
+(2, 23, 3, 13, '2025-10-23', '2025-11-06', '2025-11-06', 4200.00, 100, 85),
+(96, 4, 1, 11, '2025-05-18', '2025-05-21', '2025-05-21', 720.00, 100, 50),
+(105, 40, 2, 11, '2026-09-16', '2026-09-20', '2026-09-20', 1000.00, 100, 75),
+(97, 4, 3, 10, '2026-02-03', '2026-02-07', '2026-02-08', 1200.00, 100, 50),
+(99, 14, 2, 6, '2025-11-10', '2025-11-12', '2025-11-12', 540.00, 100, 100),
+(75, 14, 3, 5, '2025-09-21', '2025-10-05', '2025-10-05', 4340.00, 100, 50),
+(81, 33, 1, 3, '2025-05-14', '2025-05-21', '2025-05-21', 3360.00, 100, 40),
+(37, 55, 3, 4, '2026-05-28', '2026-06-11', '2026-06-11', 5740.00, 100, 75),
+(103, 3, 1, 7, '2026-06-27', '2026-07-03', '2026-07-03', 3780.00, 100, 60),
+(64, 45, 3, 7, '2025-12-08', '2025-12-12', '2025-12-12', 960.00, 100, 100),
+(39, 34, 3, 10, '2025-10-14', '2025-10-24', '2025-10-24', 6400.00, 100, 50),
+(81, 50, 1, 2, '2026-01-15', '2026-01-19', '2026-01-19', 720.00, 100, 50),
+(149, 49, 2, 1, '2026-08-31', '2026-09-07', '2026-09-08', 2800.00, 100, 80),
+(34, 40, 1, 9, '2025-11-04', '2025-11-08', '2025-11-08', 920.00, 100, 60),
+(20, 55, 2, 4, '2025-06-17', '2025-06-18', '2025-06-18', 370.00, 100, 100),
+(1, 21, 2, 3, '2025-07-17', '2025-07-20', '2025-07-20', 1980.00, 100, 80),
+(64, 39, 1, 3, '2026-06-16', '2026-06-21', '2026-06-21', 1300.00, 100, 80),
+(118, 44, 1, 2, '2025-07-31', '2025-08-10', '2025-08-10', 1800.00, 100, 70),
+(46, 35, 3, 12, '2025-02-26', '2025-03-02', '2025-03-02', 920.00, 100, 60),
+(124, 19, 1, 1, '2025-02-17', '2025-02-23', '2025-02-23', 3840.00, 100, 80),
+(135, 3, 1, 3, '2026-03-24', '2026-03-27', '2026-03-27', 1890.00, 100, 80),
+(145, 9, 3, 3, '2025-04-16', '2025-04-20', '2025-04-20', 2840.00, 100, 70),
+(131, 37, 1, 1, '2025-10-03', '2025-10-07', '2025-10-07', 1920.00, 100, 90),
+(42, 10, 1, 10, '2026-05-17', '2026-05-24', '2026-05-24', 1225.00, 100, 75),
+(8, 15, 2, 3, '2025-04-06', '2025-04-11', '2025-04-11', 1400.00, 100, 100),
+(49, 8, 3, 2, '2026-10-13', '2026-10-14', '2026-10-14', 360.00, 100, 60),
+(146, 5, 2, 12, '2026-04-11', '2026-04-18', '2026-04-18', 1890.00, 100, 60),
+(85, 31, 3, 4, '2025-12-25', '2025-12-27', '2025-12-27', 1280.00, 100, 50),
+(150, 42, 1, 14, '2025-05-25', '2025-05-26', '2025-05-26', 160.00, 100, 75),
+(96, 29, 2, 13, '2026-02-18', '2026-02-20', '2026-02-20', 520.00, 100, 60),
+(25, 54, 2, 15, '2025-08-14', '2025-08-18', '2025-08-18', 1080.00, 100, 90),
+(21, 31, 1, 1, '2025-05-23', '2025-05-27', '2025-05-27', 2320.00, 100, 75),
+(10, 20, 1, 6, '2026-07-23', '2026-07-28', '2026-07-28', 1250.00, 100, 100),
+(3, 5, 1, 12, '2026-04-22', '2026-04-25', '2026-04-25', 750.00, 100, 50),
+(25, 55, 2, 1, '2026-04-18', '2026-04-22', '2026-04-22', 1480.00, 100, 85),
+(9, 47, 1, 12, '2025-05-25', '2025-05-27', '2025-05-27', 360.00, 100, 60),
+(93, 7, 2, 1, '2025-03-25', '2025-04-04', '2025-04-05', 1900.00, 100, 75),
+(126, 54, 2, 14, '2026-08-26', '2026-08-31', '2026-08-31', 1350.00, 100, 70),
+(2, 23, 3, 12, '2025-04-13', '2025-04-17', '2025-04-17', 1200.00, 100, 75),
+(67, 11, 2, 13, '2025-08-15', '2025-08-16', '2025-08-16', 190.00, 100, 70),
+(113, 14, 1, 2, '2026-03-02', '2026-03-03', '2026-03-03', 250.00, 100, 40),
+(5, 23, 1, 13, '2025-12-22', '2025-12-27', '2025-12-27', 1200.00, 100, 100),
+(57, 19, 1, 4, '2025-07-26', '2025-07-29', '2025-07-29', 1920.00, 100, 60),
+(22, 36, 1, 15, '2025-02-01', '2025-02-06', '2025-02-06', 1700.00, 100, 50),
+(122, 50, 2, 2, '2026-08-24', '2026-08-25', '2026-08-25', 200.00, 100, 70),
+(63, 50, 3, 5, '2025-05-30', '2025-06-05', '2025-06-05', 1440.00, 100, 40),
+(115, 54, 2, 14, '2025-07-01', '2025-07-07', '2025-07-07', 1620.00, 100, 80),
+(29, 7, 2, 1, '2026-09-15', '2026-09-19', '2026-09-19', 760.00, 100, 70),
+(2, 43, 2, 4, '2025-09-10', '2025-09-11', '2025-09-11', 290.00, 100, 100),
+(88, 39, 1, 7, '2026-07-25', '2026-08-04', '2026-08-04', 2600.00, 100, 50),
+(39, 37, 1, 1, '2025-11-20', '2025-11-24', '2025-11-24', 1920.00, 100, 85),
+(72, 34, 2, 11, '2026-04-14', '2026-04-28', '2026-04-28', 8400.00, 100, 70),
+(31, 1, 1, 4, '2026-11-13', '2026-11-16', '2026-11-16', 540.00, 100, 90),
+(65, 33, 3, 8, '2026-06-26', '2026-06-30', '2026-06-30', 2160.00, 100, 50),
+(114, 38, 2, 5, '2025-11-07', '2025-11-21', '2025-11-21', 2660.00, 100, 75),
+(77, 24, 2, 15, '2026-03-23', '2026-03-30', '2026-03-30', 2590.00, 100, 60),
+(51, 33, 2, 7, '2026-06-20', '2026-06-24', '2026-06-24', 2000.00, 100, 50),
+(47, 8, 2, 5, '2025-11-25', '2025-11-26', '2025-11-26', 320.00, 100, 90),
+(129, 39, 2, 3, '2026-10-16', '2026-10-26', '2026-10-26', 2800.00, 100, 100),
+(132, 31, 3, 4, '2026-05-12', '2026-05-19', '2026-05-19', 4480.00, 100, 60),
+(60, 2, 1, 2, '2025-06-11', '2025-06-25', '2025-06-25', 4340.00, 100, 100),
+(5, 42, 1, 15, '2026-04-12', '2026-04-22', '2026-04-22', 1600.00, 100, 50),
+(103, 11, 2, 13, '2026-01-04', '2026-01-14', '2026-01-14', 1900.00, 100, 100),
+(63, 1, 2, 4, '2026-08-06', '2026-08-13', '2026-08-13', 1400.00, 100, 80),
+(88, 36, 1, 15, '2026-08-31', '2026-09-05', '2026-09-05', 1700.00, 100, 80),
+(145, 19, 2, 1, '2025-06-17', '2025-06-21', '2025-06-21', 2640.00, 100, 85),
+(85, 23, 2, 12, '2025-10-08', '2025-10-13', '2025-10-13', 1300.00, 100, 70),
+(150, 40, 3, 10, '2026-07-18', '2026-07-24', '2026-07-24', 1740.00, 100, 85),
+(23, 32, 2, 5, '2025-09-24', '2025-09-30', '2025-09-30', 3000.00, 100, 90),
+(121, 26, 2, 6, '2026-03-13', '2026-03-17', '2026-03-17', 1080.00, 100, 70),
+(42, 10, 1, 9, '2025-07-22', '2025-07-29', '2025-07-29', 1225.00, 100, 100),
+(119, 4, 1, 9, '2025-10-14', '2025-10-24', '2025-10-24', 2400.00, 100, 90),
+(29, 2, 1, 5, '2025-12-05', '2025-12-07', '2025-12-07', 620.00, 100, 90),
+(74, 32, 2, 6, '2026-09-28', '2026-10-08', '2026-10-08', 5000.00, 100, 50),
+(33, 3, 1, 7, '2026-09-10', '2026-09-16', '2026-09-16', 3780.00, 100, 50),
+(96, 27, 2, 7, '2026-03-18', '2026-04-01', '2026-04-01', 4620.00, 100, 90),
+(89, 4, 1, 11, '2026-09-25', '2026-09-27', '2026-09-28', 480.00, 100, 85),
+(23, 45, 1, 3, '2025-08-25', '2025-08-27', '2025-08-27', 360.00, 100, 80),
+(59, 16, 1, 10, '2026-04-16', '2026-04-20', '2026-04-20', 720.00, 100, 50),
+(72, 48, 3, 14, '2025-04-20', '2025-04-26', '2025-04-27', 2220.00, 100, 100),
+(141, 2, 3, 5, '2025-10-01', '2025-10-04', '2025-10-04', 1110.00, 100, 60),
+(101, 30, 2, 15, '2026-07-26', '2026-08-01', '2026-08-01', 1620.00, 100, 100),
+(135, 16, 3, 9, '2025-04-21', '2025-04-22', '2025-04-22', 240.00, 100, 100),
+(7, 17, 2, 13, '2025-01-12', '2025-01-15', '2025-01-15', 870.00, 100, 40),
+(87, 32, 1, 6, '2025-10-02', '2025-10-06', '2025-10-06', 1920.00, 100, 85),
+(29, 21, 3, 3, '2026-06-26', '2026-06-28', '2026-06-28', 1400.00, 100, 80),
+(10, 1, 1, 4, '2026-05-13', '2026-05-20', '2026-05-20', 1260.00, 100, 75),
+(95, 28, 2, 11, '2026-07-13', '2026-07-20', '2026-07-20', 2590.00, 100, 50),
+(144, 32, 1, 6, '2026-09-16', '2026-09-20', '2026-09-20', 1920.00, 100, 90),
+(100, 6, 1, 15, '2026-01-03', '2026-01-10', '2026-01-10', 1680.00, 100, 70),
+(38, 55, 1, 4, '2025-01-30', '2025-02-01', '2025-02-01', 700.00, 100, 40),
+(134, 49, 2, 1, '2026-05-27', '2026-06-03', '2026-06-03', 2800.00, 100, 90),
+(134, 15, 3, 8, '2026-06-05', '2026-06-06', '2026-06-06', 320.00, 100, 40),
+(77, 52, 1, 9, '2026-09-15', '2026-09-20', '2026-09-20', 800.00, 100, 50),
+(119, 50, 2, 5, '2025-10-26', '2025-10-29', '2025-10-29', 600.00, 100, 85),
+(48, 38, 2, 2, '2026-05-10', '2026-05-16', '2026-05-16', 1140.00, 100, 50),
+(53, 34, 1, 9, '2026-08-27', '2026-08-30', '2026-08-31', 1740.00, 100, 60),
+(74, 36, 2, 14, '2026-09-18', '2026-09-22', '2026-09-22', 1440.00, 100, 75),
+(141, 45, 2, 3, '2025-05-26', '2025-05-27', '2025-05-27', 200.00, 100, 85),
+(108, 37, 3, 4, '2025-01-26', '2025-02-01', '2025-02-01', 3240.00, 100, 90),
+(144, 21, 2, 7, '2025-10-06', '2025-10-09', '2025-10-09', 1980.00, 100, 75),
+(16, 1, 2, 1, '2025-10-16', '2025-10-23', '2025-10-23', 1400.00, 100, 50),
+(102, 51, 3, 3, '2025-10-18', '2025-10-24', '2025-10-25', 1260.00, 100, 75),
+(62, 34, 3, 10, '2026-10-01', '2026-10-11', '2026-10-11', 6400.00, 100, 70),
+(54, 32, 2, 5, '2025-10-28', '2025-10-31', '2025-10-31', 1500.00, 100, 75),
+(3, 39, 3, 7, '2026-11-08', '2026-11-13', '2026-11-13', 1600.00, 100, 50),
+(91, 37, 2, 4, '2025-07-08', '2025-07-13', '2025-07-13', 2500.00, 100, 90),
+(2, 3, 1, 8, '2026-04-28', '2026-05-01', '2026-05-01', 1890.00, 100, 100),
+(50, 31, 1, 1, '2026-04-27', '2026-04-30', '2026-04-30', 1740.00, 100, 75),
+(36, 13, 1, 4, '2026-02-07', '2026-02-09', '2026-02-09', 500.00, 100, 60),
+(113, 48, 1, 14, '2025-09-11', '2025-09-21', '2025-09-21', 3100.00, 100, 50),
+(131, 47, 1, 12, '2025-06-13', '2025-06-15', '2025-06-15', 360.00, 100, 80),
+(94, 20, 1, 5, '2025-09-10', '2025-09-13', '2025-09-13', 750.00, 100, 80),
+(67, 17, 2, 12, '2025-07-04', '2025-07-11', '2025-07-11', 2030.00, 100, 90),
+(104, 54, 2, 14, '2026-02-02', '2026-02-05', '2026-02-05', 810.00, 100, 40),
+(146, 24, 2, 15, '2025-12-06', '2025-12-11', '2025-12-11', 1850.00, 100, 50),
+(58, 51, 2, 8, '2025-01-15', '2025-01-19', '2025-01-19', 680.00, 100, 50),
+(141, 21, 1, 3, '2026-09-28', '2026-10-01', '2026-10-01', 1920.00, 100, 75),
+(18, 34, 2, 11, '2025-12-11', '2025-12-14', '2025-12-14', 1800.00, 100, 50),
+(94, 47, 3, 12, '2026-05-27', '2026-06-03', '2026-06-03', 1680.00, 100, 60),
+(103, 25, 1, 4, '2025-08-31', '2025-09-03', '2025-09-03', 525.00, 100, 40),
+(28, 44, 2, 2, '2025-06-17', '2025-06-22', '2025-06-22', 1000.00, 100, 100),
+(112, 9, 1, 7, '2026-05-22', '2026-05-28', '2026-05-28', 3900.00, 100, 75),
+(82, 2, 2, 6, '2025-02-09', '2025-02-16', '2025-02-16', 2310.00, 100, 85),
+(23, 34, 3, 10, '2025-06-12', '2025-06-17', '2025-06-18', 3200.00, 100, 100),
+(27, 9, 2, 3, '2025-10-05', '2025-10-12', '2025-10-12', 4690.00, 100, 90),
+(73, 29, 1, 13, '2026-07-04', '2026-07-10', '2026-07-11', 1440.00, 100, 90),
+(21, 21, 3, 7, '2025-09-07', '2025-09-10', '2025-09-10', 2100.00, 100, 85),
+(51, 30, 1, 15, '2026-01-14', '2026-01-15', '2026-01-15', 250.00, 100, 100),
+(108, 4, 2, 9, '2025-04-22', '2025-04-27', '2025-04-27', 1300.00, 100, 80),
+(144, 29, 3, 12, '2025-08-06', '2025-08-12', '2025-08-12', 1800.00, 100, 100),
+(71, 54, 3, 15, '2025-09-10', '2025-09-11', '2025-09-11', 310.00, 100, 80),
+(6, 47, 3, 13, '2026-06-12', '2026-06-17', '2026-06-17', 1200.00, 100, 40),
+(11, 45, 1, 3, '2025-06-27', '2025-07-01', '2025-07-01', 720.00, 100, 100),
+(66, 40, 1, 11, '2026-04-16', '2026-04-23', '2026-04-23', 1610.00, 100, 90),
+(118, 27, 2, 8, '2025-07-07', '2025-07-21', '2025-07-21', 4620.00, 100, 40),
+(85, 55, 2, 1, '2026-02-08', '2026-02-13', '2026-02-13', 1850.00, 100, 60),
+(104, 56, 2, 5, '2025-06-30', '2025-07-05', '2025-07-05', 2450.00, 100, 90),
+(18, 12, 2, 14, '2025-06-25', '2025-07-05', '2025-07-06', 1900.00, 100, 75),
+(100, 47, 2, 13, '2026-03-14', '2026-03-20', '2026-03-20', 1200.00, 100, 75),
+(25, 5, 3, 12, '2025-04-02', '2025-04-05', '2025-04-05', 930.00, 100, 60),
+(60, 48, 1, 14, '2025-07-03', '2025-07-06', '2025-07-06', 930.00, 100, 80),
+(143, 47, 1, 13, '2026-08-06', '2026-08-13', '2026-08-13', 1260.00, 100, 50),
+(109, 55, 3, 4, '2026-10-11', '2026-10-17', '2026-10-17', 2460.00, 100, 70),
+(99, 25, 1, 1, '2026-05-12', '2026-05-19', '2026-05-19', 1225.00, 100, 60),
+(96, 25, 3, 1, '2025-08-21', '2025-08-28', '2025-08-28', 1645.00, 100, 90),
+(72, 55, 1, 4, '2025-09-25', '2025-09-27', '2025-09-27', 700.00, 100, 100),
+(90, 30, 2, 15, '2026-04-22', '2026-04-23', '2026-04-23', 270.00, 100, 60),
+(37, 18, 3, 15, '2026-05-27', '2026-05-31', '2026-05-31', 2800.00, 100, 90),
+(145, 36, 3, 14, '2026-06-27', '2026-07-04', '2026-07-04', 2800.00, 100, 75),
+(25, 24, 2, 14, '2025-10-27', '2025-11-10', '2025-11-10', 5180.00, 100, 50),
+(7, 53, 2, 13, '2025-08-02', '2025-08-12', '2025-08-13', 3200.00, 100, 40),
+(52, 14, 2, 5, '2026-10-29', '2026-10-30', '2026-10-30', 270.00, 100, 100),
+(102, 29, 1, 13, '2025-04-03', '2025-04-08', '2025-04-08', 1200.00, 100, 75),
+(41, 24, 2, 15, '2026-08-27', '2026-08-31', '2026-08-31', 1480.00, 100, 75),
+(131, 24, 2, 15, '2025-08-01', '2025-08-08', '2025-08-08', 2590.00, 100, 80),
+(64, 23, 2, 12, '2025-10-04', '2025-10-05', '2025-10-05', 260.00, 100, 50),
+(128, 44, 3, 5, '2026-02-05', '2026-02-11', '2026-02-11', 1440.00, 100, 80),
+(68, 8, 1, 5, '2025-12-01', '2025-12-05', '2025-12-05', 1200.00, 100, 85),
+(109, 36, 2, 15, '2025-08-09', '2025-08-16', '2025-08-16', 2520.00, 100, 90),
+(109, 2, 1, 6, '2025-12-17', '2025-12-31', '2025-12-31', 4340.00, 100, 50),
+(132, 48, 3, 14, '2026-04-26', '2026-04-28', '2026-04-28', 740.00, 100, 75),
+(3, 50, 1, 6, '2026-06-08', '2026-06-10', '2026-06-10', 360.00, 100, 60),
+(113, 39, 1, 7, '2026-08-27', '2026-08-29', '2026-08-29', 520.00, 100, 40),
+(85, 26, 1, 5, '2025-05-04', '2025-05-11', '2025-05-12', 1750.00, 100, 70),
+(10, 16, 2, 10, '2026-08-17', '2026-08-22', '2026-08-22', 1000.00, 100, 60),
+(75, 36, 1, 14, '2026-01-20', '2026-01-27', '2026-01-27', 2380.00, 100, 85),
+(101, 41, 2, 13, '2025-03-05', '2025-03-08', '2025-03-08', 600.00, 100, 90),
+(16, 10, 2, 10, '2026-06-15', '2026-06-16', '2026-06-17', 195.00, 100, 100),
+(112, 45, 1, 7, '2026-08-27', '2026-09-01', '2026-09-01', 900.00, 100, 40),
+(113, 31, 2, 4, '2026-09-07', '2026-09-17', '2026-09-17', 6000.00, 100, 40),
+(52, 7, 1, 4, '2026-03-22', '2026-03-28', '2026-03-28', 1020.00, 100, 60),
+(150, 40, 1, 11, '2026-05-14', '2026-05-16', '2026-05-16', 460.00, 100, 60),
+(37, 37, 2, 1, '2025-01-06', '2025-01-09', '2025-01-09', 1500.00, 100, 75),
+(129, 52, 3, 11, '2025-08-10', '2025-08-17', '2025-08-17', 1540.00, 100, 70),
+(83, 26, 1, 6, '2026-05-17', '2026-05-20', '2026-05-20', 750.00, 100, 90),
+(146, 6, 1, 15, '2025-06-03', '2025-06-09', '2025-06-09', 1440.00, 100, 85),
+(115, 28, 1, 10, '2025-07-08', '2025-07-11', '2025-07-11', 1050.00, 100, 40),
+(134, 1, 2, 1, '2026-09-21', '2026-09-25', '2026-09-25', 800.00, 100, 90),
+(103, 52, 3, 10, '2026-01-01', '2026-01-05', '2026-01-05', 880.00, 100, 60),
+(50, 48, 3, 15, '2025-12-30', '2026-01-01', '2026-01-01', 740.00, 100, 50),
+(137, 19, 1, 1, '2025-02-05', '2025-02-12', '2025-02-12', 4480.00, 100, 80),
+(36, 45, 3, 8, '2025-01-15', '2025-01-19', '2025-01-19', 960.00, 100, 80),
+(112, 34, 1, 9, '2025-09-04', '2025-09-07', '2025-09-08', 1740.00, 100, 80),
+(6, 41, 2, 13, '2025-01-07', '2025-01-11', '2025-01-11', 800.00, 100, 90),
+(93, 23, 2, 12, '2026-02-08', '2026-02-10', '2026-02-10', 520.00, 100, 100),
+(121, 41, 3, 13, '2025-09-30', '2025-10-05', '2025-10-05', 1200.00, 100, 90),
+(131, 52, 1, 11, '2025-03-19', '2025-04-02', '2025-04-03', 2240.00, 100, 70),
+(94, 39, 3, 3, '2025-06-20', '2025-06-24', '2025-06-24', 1280.00, 100, 40),
+(39, 19, 1, 4, '2026-09-26', '2026-09-28', '2026-09-28', 1280.00, 100, 75),
+(133, 10, 2, 11, '2025-07-02', '2025-07-09', '2025-07-09', 1365.00, 100, 75),
+(61, 20, 1, 5, '2025-07-01', '2025-07-03', '2025-07-03', 500.00, 100, 60),
+(33, 8, 1, 2, '2026-06-14', '2026-06-24', '2026-06-24', 3000.00, 100, 100),
+(127, 43, 1, 1, '2025-04-04', '2025-04-11', '2025-04-11', 1890.00, 100, 90),
+(11, 33, 1, 8, '2026-06-08', '2026-06-09', '2026-06-09', 480.00, 100, 70),
+(58, 30, 2, 14, '2025-09-06', '2025-09-07', '2025-09-07', 270.00, 100, 50),
+(60, 38, 1, 5, '2025-04-08', '2025-04-11', '2025-04-12', 510.00, 100, 80),
+(122, 37, 1, 1, '2026-08-27', '2026-08-29', '2026-08-30', 960.00, 100, 100),
+(102, 40, 1, 11, '2026-01-13', '2026-01-20', '2026-01-20', 1610.00, 100, 60),
+(135, 15, 1, 3, '2025-08-09', '2025-08-13', '2025-08-13', 1040.00, 100, 80),
+(129, 42, 2, 14, '2026-03-10', '2026-03-11', '2026-03-11', 180.00, 100, 100),
+(100, 31, 3, 4, '2025-04-27', '2025-04-28', '2025-04-28', 640.00, 100, 60),
+(7, 5, 1, 13, '2026-06-29', '2026-07-04', '2026-07-05', 1250.00, 100, 85),
+(95, 22, 2, 9, '2025-12-29', '2026-01-05', '2026-01-05', 2450.00, 100, 70),
+(34, 27, 2, 7, '2026-10-23', '2026-10-27', '2026-10-27', 1320.00, 100, 70),
+(44, 38, 3, 2, '2025-09-23', '2025-10-03', '2025-10-03', 2300.00, 100, 90),
+(37, 14, 1, 2, '2025-04-25', '2025-04-28', '2025-04-29', 750.00, 100, 80),
+(23, 37, 1, 1, '2025-02-15', '2025-02-19', '2025-02-19', 1920.00, 100, 60),
+(143, 9, 1, 3, '2025-07-16', '2025-07-17', '2025-07-17', 650.00, 100, 50),
+(87, 2, 2, 2, '2025-02-01', '2025-02-02', '2025-02-02', 330.00, 100, 80),
+(114, 23, 1, 13, '2025-05-15', '2025-05-20', '2025-05-20', 1200.00, 100, 80),
+(120, 4, 3, 10, '2026-09-19', '2026-09-21', '2026-09-21', 600.00, 100, 80),
+(99, 15, 1, 8, '2025-09-14', '2025-09-21', '2025-09-21', 1820.00, 100, 80),
+(126, 5, 3, 13, '2026-10-17', '2026-10-22', '2026-10-22', 1550.00, 100, 100),
+(74, 8, 3, 2, '2025-10-17', '2025-10-21', '2025-10-21', 1440.00, 100, 40),
+(120, 40, 1, 11, '2025-02-13', '2025-02-15', '2025-02-15', 460.00, 100, 40),
+(118, 44, 3, 5, '2025-11-23', '2025-11-26', '2025-11-26', 720.00, 100, 50),
+(17, 34, 2, 9, '2025-01-07', '2025-01-21', '2025-01-21', 8400.00, 100, 80),
+(81, 47, 3, 13, '2025-02-22', '2025-02-25', '2025-02-25', 720.00, 100, 90),
+(39, 9, 3, 3, '2025-10-01', '2025-10-02', '2025-10-02', 710.00, 100, 85),
+(76, 28, 1, 11, '2026-10-04', '2026-10-09', '2026-10-09', 1750.00, 100, 85),
+(109, 29, 3, 13, '2025-09-23', '2025-10-03', '2025-10-03', 3000.00, 100, 100),
+(132, 12, 1, 15, '2026-08-28', '2026-08-31', '2026-08-31', 510.00, 100, 90),
+(122, 24, 3, 14, '2026-01-15', '2026-01-25', '2026-01-25', 4100.00, 100, 75),
+(23, 14, 1, 6, '2025-01-26', '2025-01-28', '2025-01-28', 500.00, 100, 80),
+(143, 37, 1, 4, '2025-04-10', '2025-04-14', '2025-04-14', 1920.00, 100, 80),
+(118, 13, 1, 1, '2026-02-26', '2026-02-28', '2026-02-28', 500.00, 100, 80),
+(128, 47, 3, 12, '2025-04-08', '2025-04-12', '2025-04-12', 960.00, 100, 60),
+(67, 24, 1, 15, '2025-09-11', '2025-09-13', '2025-09-14', 700.00, 100, 80),
+(93, 5, 2, 12, '2025-05-15', '2025-05-21', '2025-05-21', 1620.00, 100, 50),
+(17, 45, 3, 7, '2026-09-23', '2026-09-26', '2026-09-26', 720.00, 100, 75),
+(105, 38, 2, 5, '2025-08-29', '2025-08-30', '2025-08-30', 190.00, 100, 50),
+(62, 28, 2, 10, '2025-11-04', '2025-11-11', '2025-11-11', 2590.00, 100, 100),
+(124, 4, 2, 11, '2025-12-22', '2025-12-29', '2025-12-29', 1820.00, 100, 100),
+(1, 7, 1, 1, '2025-11-26', '2025-11-29', '2025-11-29', 510.00, 100, 85),
+(80, 35, 3, 12, '2025-10-10', '2025-10-20', '2025-10-20', 2300.00, 100, 50),
+(129, 45, 3, 8, '2026-04-29', '2026-05-13', '2026-05-13', 3360.00, 100, 85),
+(127, 6, 2, 14, '2026-09-05', '2026-09-09', '2026-09-09', 1040.00, 100, 80),
+(33, 5, 2, 13, '2026-09-11', '2026-09-14', '2026-09-14', 810.00, 100, 40),
+(96, 6, 1, 15, '2026-06-29', '2026-07-02', '2026-07-02', 720.00, 100, 60),
+(78, 16, 2, 9, '2026-01-14', '2026-01-21', '2026-01-21', 1400.00, 100, 80),
+(42, 3, 1, 7, '2026-01-24', '2026-01-29', '2026-01-29', 3150.00, 100, 100),
+(21, 40, 1, 9, '2026-02-08', '2026-02-11', '2026-02-11', 690.00, 100, 80),
+(101, 6, 2, 15, '2025-05-04', '2025-05-08', '2025-05-08', 1040.00, 100, 70),
+(136, 50, 1, 2, '2025-02-15', '2025-02-20', '2025-02-20', 900.00, 100, 90),
+(46, 8, 3, 6, '2025-12-24', '2025-12-25', '2025-12-25', 360.00, 100, 50),
+(2, 2, 1, 6, '2025-01-12', '2025-01-14', '2025-01-14', 620.00, 100, 70),
+(7, 1, 1, 4, '2025-09-12', '2025-09-26', '2025-09-26', 2520.00, 100, 100),
+(89, 55, 3, 1, '2025-03-28', '2025-03-31', '2025-03-31', 1230.00, 100, 40),
+(30, 28, 2, 9, '2026-08-14', '2026-08-21', '2026-08-21', 2590.00, 100, 90),
+(50, 42, 2, 14, '2025-11-02', '2025-11-12', '2025-11-12', 1800.00, 100, 40),
+(38, 28, 1, 9, '2025-04-18', '2025-04-20', '2025-04-20', 700.00, 100, 70),
+(137, 41, 3, 12, '2025-05-13', '2025-05-19', '2025-05-19', 1440.00, 100, 75),
+(50, 56, 3, 2, '2026-07-22', '2026-07-26', '2026-07-26', 2120.00, 100, 100),
+(127, 34, 3, 9, '2026-06-21', '2026-06-25', '2026-06-25', 2560.00, 100, 40),
+(124, 46, 1, 9, '2025-09-13', '2025-09-20', '2025-09-20', 3430.00, 100, 60),
+(46, 43, 1, 4, '2026-10-04', '2026-10-07', '2026-10-07', 810.00, 100, 40),
+(94, 8, 2, 5, '2026-07-05', '2026-07-09', '2026-07-09', 1280.00, 100, 85),
+(136, 52, 2, 9, '2025-04-24', '2025-04-27', '2025-04-27', 540.00, 100, 40),
+(20, 19, 2, 1, '2025-03-09', '2025-03-16', '2025-03-16', 4620.00, 100, 100),
+(22, 54, 3, 15, '2026-05-25', '2026-05-29', '2026-05-29', 1240.00, 100, 60),
+(111, 5, 3, 12, '2025-02-03', '2025-02-06', '2025-02-06', 930.00, 100, 90),
+(34, 25, 2, 1, '2026-02-04', '2026-02-06', '2026-02-06', 390.00, 100, 80),
+(9, 43, 1, 4, '2025-03-17', '2025-03-23', '2025-03-23', 1620.00, 100, 75),
+(85, 36, 2, 14, '2025-11-25', '2025-11-29', '2025-11-29', 1440.00, 100, 85),
+(49, 13, 1, 4, '2025-05-26', '2025-05-30', '2025-05-30', 1000.00, 100, 90),
+(59, 45, 1, 8, '2026-01-17', '2026-01-31', '2026-01-31', 2520.00, 100, 70),
+(95, 28, 3, 9, '2026-08-25', '2026-08-30', '2026-08-30', 2050.00, 100, 75),
+(21, 29, 3, 12, '2025-09-02', '2025-09-05', '2025-09-05', 900.00, 100, 90),
+(7, 24, 2, 15, '2025-03-31', '2025-04-04', '2025-04-04', 1480.00, 100, 85),
+(108, 22, 1, 10, '2025-04-07', '2025-04-12', '2025-04-12', 1650.00, 100, 85),
+(67, 33, 2, 7, '2025-09-18', '2025-09-24', '2025-09-25', 3000.00, 100, 100),
+(56, 17, 1, 12, '2026-08-24', '2026-09-03', '2026-09-03', 2700.00, 100, 50),
+(20, 38, 1, 6, '2026-04-18', '2026-04-25', '2026-04-25', 1190.00, 100, 40),
+(97, 17, 2, 13, '2026-07-04', '2026-07-05', '2026-07-05', 290.00, 100, 90),
+(1, 32, 2, 5, '2026-07-21', '2026-07-24', '2026-07-24', 1500.00, 100, 40),
+(135, 24, 2, 15, '2026-10-10', '2026-10-15', '2026-10-15', 1850.00, 100, 50),
+(29, 27, 3, 8, '2025-01-31', '2025-02-05', '2025-02-05', 1850.00, 100, 100),
+(63, 5, 3, 13, '2025-12-06', '2025-12-10', '2025-12-10', 1240.00, 100, 85),
+(118, 23, 3, 13, '2025-07-06', '2025-07-20', '2025-07-20', 4200.00, 100, 100),
+(113, 48, 2, 15, '2026-03-12', '2026-03-15', '2026-03-15', 990.00, 100, 75),
+(62, 31, 1, 1, '2026-02-05', '2026-02-09', '2026-02-09', 2320.00, 100, 100),
+(4, 9, 2, 3, '2026-09-15', '2026-09-19', '2026-09-19', 2680.00, 100, 90),
+(84, 11, 1, 13, '2026-08-04', '2026-08-08', '2026-08-08', 680.00, 100, 90),
+(31, 13, 1, 4, '2026-11-12', '2026-11-16', '2026-11-16', 1000.00, 100, 80),
+(67, 23, 1, 12, '2026-11-14', '2026-11-19', '2026-11-19', 1200.00, 100, 90),
+(135, 35, 2, 12, '2026-06-17', '2026-06-19', '2026-06-19', 380.00, 100, 90),
+(59, 38, 1, 2, '2026-08-28', '2026-09-02', '2026-09-02', 850.00, 100, 90),
+(59, 42, 2, 15, '2026-10-16', '2026-10-20', '2026-10-20', 720.00, 100, 80),
+(13, 44, 2, 2, '2026-08-17', '2026-08-22', '2026-08-22', 1000.00, 100, 80),
+(58, 51, 2, 8, '2026-06-19', '2026-06-21', '2026-06-21', 340.00, 100, 50),
+(102, 19, 1, 4, '2026-12-06', '2026-12-13', NULL, 4480.00, 100, NULL),
+(33, 44, 2, 2, '2026-12-05', '2026-12-12', NULL, 1400.00, 100, NULL),
+(93, 22, 1, 10, '2026-12-05', '2026-12-10', NULL, 1650.00, 100, NULL),
+(38, 39, 1, 3, '2026-12-07', '2026-12-10', NULL, 780.00, 100, NULL),
+(115, 35, 1, 13, '2026-12-07', '2026-12-10', NULL, 510.00, 100, NULL),
+(88, 18, 3, NULL, '2026-12-29', '2026-12-31', NULL, 1400.00, 100, NULL),
+(22, 38, 1, NULL, '2026-12-27', '2026-12-31', NULL, 680.00, 100, NULL),
+(143, 28, 2, NULL, '2026-12-23', '2026-12-26', NULL, 1110.00, 100, NULL),
+(123, 17, 2, NULL, '2026-12-24', '2026-12-26', NULL, 580.00, 100, NULL),
+(100, 7, 2, NULL, '2026-12-20', '2026-12-24', NULL, 760.00, 100, NULL),
+(82, 47, 2, NULL, '2026-12-19', '2026-12-21', NULL, 400.00, 100, NULL),
+(114, 25, 1, NULL, '2026-12-28', '2027-01-02', NULL, 875.00, 100, NULL),
+(142, 54, 2, NULL, '2026-12-24', '2026-12-26', NULL, 540.00, 100, NULL);
+
+-- PAYMENT: 479 rows
+INSERT INTO PAYMENT (booking_id, amount, payment_date, payment_method, status) VALUES
+(1, 540.00, '2026-11-01', 'Card', 'Paid'),
+(2, 1000.00, '2026-11-10', 'Card', 'Paid'),
+(2, 650.00, '2026-11-16', 'Cash', 'Paid'),
+(3, 2070.00, '2026-12-01', 'Bank Transfer', 'Pending'),
+(4, 2400.00, '2025-07-10', 'Bank Transfer', 'Paid'),
+(5, 1950.00, '2025-03-06', 'Cash', 'Paid'),
+(6, 2500.00, '2026-07-11', 'Card', 'Paid'),
+(7, 6000.00, '2026-11-12', 'Card', 'Paid'),
+(8, 700.00, '2026-03-18', 'Card', 'Paid'),
+(9, 250.00, '2026-01-01', 'Bank Transfer', 'Paid'),
+(9, 250.00, '2026-01-03', 'Card', 'Paid'),
+(10, 1480.00, '2026-01-19', 'Card', 'Paid'),
+(11, 60.00, '2026-06-27', 'Card', 'Paid'),
+(11, 135.00, '2026-06-28', 'Card', 'Paid'),
+(12, 740.00, '2025-08-22', 'Cash', 'Paid'),
+(12, 1720.00, '2025-08-28', 'Card', 'Paid'),
+(13, 820.00, '2025-11-19', 'Cash', 'Paid'),
+(14, 340.00, '2025-12-20', 'Cash', 'Paid'),
+(15, 810.00, '2026-01-27', 'Cash', 'Paid'),
+(16, 380.00, '2026-01-03', 'Cash', 'Paid'),
+(16, 580.00, '2026-01-07', 'Cash', 'Paid'),
+(17, 780.00, '2026-07-02', 'Card', 'Paid'),
+(18, 640.00, '2025-11-10', 'Bank Transfer', 'Paid'),
+(18, 640.00, '2025-11-15', 'Bank Transfer', 'Paid'),
+(19, 3100.00, '2026-06-11', 'Cash', 'Paid'),
+(20, 190.00, '2026-09-06', 'Bank Transfer', 'Paid'),
+(20, 430.00, '2026-09-08', 'Cash', 'Paid'),
+(21, 1400.00, '2025-08-25', 'Card', 'Paid'),
+(22, 3300.00, '2025-10-30', 'Card', 'Paid'),
+(23, 1620.00, '2025-02-20', 'Cash', 'Paid'),
+(24, 90.00, '2025-01-12', 'Cash', 'Paid'),
+(24, 140.00, '2025-01-13', 'Cash', 'Paid'),
+(25, 1160.00, '2026-05-12', 'Cash', 'Paid'),
+(25, 1150.00, '2026-05-20', 'Card', 'Paid'),
+(26, 1200.00, '2026-06-27', 'Card', 'Paid'),
+(27, 720.00, '2025-04-14', 'Cash', 'Paid'),
+(28, 180.00, '2026-04-22', 'Card', 'Paid'),
+(28, 420.00, '2026-04-25', 'Card', 'Paid'),
+(29, 1400.00, '2025-02-24', 'Bank Transfer', 'Paid'),
+(30, 1620.00, '2025-06-01', 'Bank Transfer', 'Paid'),
+(31, 290.00, '2025-08-23', 'Card', 'Paid'),
+(31, 430.00, '2025-08-26', 'Bank Transfer', 'Paid'),
+(32, 2040.00, '2025-03-08', 'Card', 'Paid'),
+(33, 1740.00, '2025-12-17', 'Card', 'Paid'),
+(34, 640.00, '2025-05-13', 'Cash', 'Paid'),
+(35, 780.00, '2026-06-16', 'Card', 'Paid'),
+(36, 1300.00, '2026-07-01', 'Card', 'Paid'),
+(36, 3040.00, '2026-07-15', 'Card', 'Paid'),
+(37, 780.00, '2025-12-28', 'Cash', 'Paid'),
+(37, 1180.00, '2026-01-04', 'Cash', 'Paid'),
+(38, 1420.00, '2025-08-07', 'Cash', 'Paid'),
+(39, 690.00, '2025-05-06', 'Bank Transfer', 'Paid'),
+(40, 9240.00, '2026-08-22', 'Card', 'Paid'),
+(41, 1920.00, '2025-12-03', 'Bank Transfer', 'Paid'),
+(42, 510.00, '2025-05-03', 'Card', 'Paid'),
+(43, 1010.00, '2025-03-06', 'Bank Transfer', 'Paid'),
+(43, 1510.00, '2025-03-20', 'Cash', 'Paid'),
+(44, 2220.00, '2025-07-28', 'Cash', 'Paid'),
+(45, 480.00, '2026-01-27', 'Cash', 'Paid'),
+(46, 780.00, '2026-04-02', 'Cash', 'Paid'),
+(47, 4340.00, '2025-09-12', 'Bank Transfer', 'Paid'),
+(48, 1400.00, '2025-01-26', 'Bank Transfer', 'Paid'),
+(49, 460.00, '2026-01-02', 'Card', 'Paid'),
+(50, 2100.00, '2026-07-21', 'Card', 'Paid'),
+(51, 570.00, '2025-01-19', 'Bank Transfer', 'Paid'),
+(51, 1320.00, '2025-01-26', 'Card', 'Paid'),
+(52, 90.00, '2026-10-27', 'Card', 'Paid'),
+(52, 210.00, '2026-10-28', 'Cash', 'Paid'),
+(53, 100.00, '2026-09-11', 'Bank Transfer', 'Paid'),
+(53, 250.00, '2026-09-12', 'Card', 'Paid'),
+(54, 4480.00, '2025-12-30', 'Cash', 'Paid'),
+(54, 4480.00, '2026-01-13', 'Card', 'Paid'),
+(55, 570.00, '2025-04-14', 'Card', 'Paid'),
+(55, 1320.00, '2025-04-21', 'Card', 'Paid'),
+(56, 1400.00, '2026-03-14', 'Card', 'Paid'),
+(57, 720.00, '2025-11-09', 'Bank Transfer', 'Paid'),
+(57, 1680.00, '2025-11-14', 'Card', 'Paid'),
+(58, 420.00, '2026-06-25', 'Bank Transfer', 'Paid'),
+(58, 980.00, '2026-06-29', 'Cash', 'Paid'),
+(59, 4200.00, '2025-10-23', 'Bank Transfer', 'Paid'),
+(60, 720.00, '2025-05-18', 'Card', 'Paid'),
+(61, 1000.00, '2026-09-16', 'Card', 'Paid'),
+(62, 600.00, '2026-02-03', 'Card', 'Paid'),
+(62, 600.00, '2026-02-08', 'Cash', 'Paid'),
+(63, 220.00, '2025-11-10', 'Cash', 'Paid'),
+(63, 320.00, '2025-11-12', 'Card', 'Paid'),
+(64, 4340.00, '2025-09-21', 'Bank Transfer', 'Paid'),
+(65, 3360.00, '2025-05-14', 'Card', 'Paid'),
+(66, 5740.00, '2026-05-28', 'Cash', 'Paid'),
+(67, 3780.00, '2026-06-27', 'Cash', 'Paid'),
+(68, 960.00, '2025-12-08', 'Bank Transfer', 'Paid'),
+(69, 6400.00, '2025-10-14', 'Card', 'Paid'),
+(70, 720.00, '2026-01-15', 'Bank Transfer', 'Paid'),
+(71, 2800.00, '2026-08-31', 'Card', 'Paid'),
+(72, 460.00, '2025-11-04', 'Card', 'Paid'),
+(72, 460.00, '2025-11-08', 'Card', 'Paid'),
+(73, 370.00, '2025-06-17', 'Cash', 'Paid'),
+(74, 1980.00, '2025-07-17', 'Cash', 'Paid'),
+(75, 1300.00, '2026-06-16', 'Card', 'Paid'),
+(76, 1800.00, '2025-07-31', 'Bank Transfer', 'Paid'),
+(77, 920.00, '2025-02-26', 'Bank Transfer', 'Paid'),
+(78, 1540.00, '2025-02-17', 'Cash', 'Paid'),
+(78, 2300.00, '2025-02-23', 'Cash', 'Paid'),
+(79, 940.00, '2026-03-24', 'Cash', 'Paid'),
+(79, 950.00, '2026-03-27', 'Cash', 'Paid'),
+(80, 1140.00, '2025-04-16', 'Cash', 'Paid'),
+(80, 1700.00, '2025-04-20', 'Cash', 'Paid'),
+(81, 1920.00, '2025-10-03', 'Card', 'Paid'),
+(82, 1225.00, '2026-05-17', 'Cash', 'Paid'),
+(83, 1400.00, '2025-04-06', 'Cash', 'Paid'),
+(84, 110.00, '2026-10-13', 'Bank Transfer', 'Paid'),
+(84, 250.00, '2026-10-14', 'Card', 'Paid'),
+(85, 760.00, '2026-04-11', 'Card', 'Paid'),
+(85, 1130.00, '2026-04-18', 'Bank Transfer', 'Paid'),
+(86, 510.00, '2025-12-25', 'Card', 'Paid'),
+(86, 770.00, '2025-12-27', 'Card', 'Paid'),
+(87, 160.00, '2025-05-25', 'Card', 'Paid'),
+(88, 520.00, '2026-02-18', 'Card', 'Paid'),
+(89, 1080.00, '2025-08-14', 'Bank Transfer', 'Paid'),
+(90, 2320.00, '2025-05-23', 'Bank Transfer', 'Paid'),
+(91, 500.00, '2026-07-23', 'Cash', 'Paid'),
+(91, 750.00, '2026-07-28', 'Cash', 'Paid'),
+(92, 750.00, '2026-04-22', 'Cash', 'Paid'),
+(93, 590.00, '2026-04-18', 'Card', 'Paid'),
+(93, 890.00, '2026-04-22', 'Card', 'Paid'),
+(94, 360.00, '2025-05-25', 'Cash', 'Paid'),
+(95, 1900.00, '2025-03-25', 'Cash', 'Paid'),
+(96, 1350.00, '2026-08-26', 'Cash', 'Paid'),
+(97, 600.00, '2025-04-13', 'Cash', 'Paid'),
+(97, 600.00, '2025-04-17', 'Card', 'Paid'),
+(98, 60.00, '2025-08-15', 'Bank Transfer', 'Paid'),
+(98, 130.00, '2025-08-16', 'Card', 'Paid'),
+(99, 250.00, '2026-03-02', 'Card', 'Paid'),
+(100, 360.00, '2025-12-22', 'Cash', 'Paid'),
+(100, 840.00, '2025-12-27', 'Cash', 'Paid'),
+(101, 1920.00, '2025-07-26', 'Cash', 'Paid'),
+(102, 1700.00, '2025-02-01', 'Cash', 'Paid'),
+(103, 200.00, '2026-08-24', 'Card', 'Paid'),
+(104, 1440.00, '2025-05-30', 'Card', 'Paid'),
+(105, 1620.00, '2025-07-01', 'Cash', 'Paid'),
+(106, 230.00, '2026-09-15', 'Cash', 'Paid'),
+(106, 530.00, '2026-09-19', 'Card', 'Paid'),
+(107, 90.00, '2025-09-10', 'Card', 'Paid'),
+(107, 200.00, '2025-09-11', 'Bank Transfer', 'Paid'),
+(108, 2600.00, '2026-07-25', 'Card', 'Paid'),
+(109, 1920.00, '2025-11-20', 'Bank Transfer', 'Paid'),
+(110, 8400.00, '2026-04-14', 'Card', 'Paid'),
+(111, 220.00, '2026-11-13', 'Card', 'Paid'),
+(111, 320.00, '2026-11-16', 'Card', 'Paid'),
+(112, 2160.00, '2026-06-26', 'Cash', 'Paid'),
+(113, 2660.00, '2025-11-07', 'Card', 'Paid'),
+(114, 2590.00, '2026-03-23', 'Card', 'Paid'),
+(115, 800.00, '2026-06-20', 'Bank Transfer', 'Paid'),
+(115, 1200.00, '2026-06-24', 'Bank Transfer', 'Paid'),
+(116, 160.00, '2025-11-25', 'Card', 'Paid'),
+(116, 160.00, '2025-11-26', 'Card', 'Paid'),
+(117, 2800.00, '2026-10-16', 'Cash', 'Paid'),
+(118, 4480.00, '2026-05-12', 'Card', 'Paid'),
+(119, 4340.00, '2025-06-11', 'Card', 'Paid'),
+(120, 1600.00, '2026-04-12', 'Cash', 'Paid'),
+(121, 760.00, '2026-01-04', 'Cash', 'Paid'),
+(121, 1140.00, '2026-01-14', 'Card', 'Paid'),
+(122, 1400.00, '2026-08-06', 'Card', 'Paid'),
+(123, 510.00, '2026-08-31', 'Cash', 'Paid'),
+(123, 1190.00, '2026-09-05', 'Card', 'Paid'),
+(124, 790.00, '2025-06-17', 'Bank Transfer', 'Paid'),
+(124, 1850.00, '2025-06-21', 'Card', 'Paid'),
+(125, 1300.00, '2025-10-08', 'Cash', 'Paid'),
+(126, 1740.00, '2026-07-18', 'Card', 'Paid'),
+(127, 3000.00, '2025-09-24', 'Bank Transfer', 'Paid'),
+(128, 1080.00, '2026-03-13', 'Card', 'Paid'),
+(129, 370.00, '2025-07-22', 'Cash', 'Paid'),
+(129, 855.00, '2025-07-29', 'Bank Transfer', 'Paid'),
+(130, 720.00, '2025-10-14', 'Card', 'Paid'),
+(130, 1680.00, '2025-10-24', 'Card', 'Paid'),
+(131, 190.00, '2025-12-05', 'Card', 'Paid'),
+(131, 430.00, '2025-12-07', 'Card', 'Paid'),
+(132, 5000.00, '2026-09-28', 'Card', 'Paid'),
+(133, 1890.00, '2026-09-10', 'Card', 'Paid'),
+(133, 1890.00, '2026-09-16', 'Card', 'Paid'),
+(134, 2310.00, '2026-03-18', 'Card', 'Paid'),
+(134, 2310.00, '2026-04-01', 'Card', 'Paid'),
+(135, 480.00, '2026-09-25', 'Card', 'Paid'),
+(136, 180.00, '2025-08-25', 'Card', 'Paid'),
+(136, 180.00, '2025-08-27', 'Cash', 'Paid'),
+(137, 720.00, '2026-04-16', 'Bank Transfer', 'Paid'),
+(138, 890.00, '2025-04-20', 'Bank Transfer', 'Paid'),
+(138, 1330.00, '2025-04-27', 'Card', 'Paid'),
+(139, 1110.00, '2025-10-01', 'Card', 'Paid'),
+(140, 1620.00, '2026-07-26', 'Card', 'Paid'),
+(141, 120.00, '2025-04-21', 'Card', 'Paid'),
+(141, 120.00, '2025-04-22', 'Cash', 'Paid'),
+(142, 440.00, '2025-01-12', 'Cash', 'Paid'),
+(142, 430.00, '2025-01-15', 'Card', 'Paid'),
+(143, 1920.00, '2025-10-02', 'Cash', 'Paid'),
+(144, 1400.00, '2026-06-26', 'Bank Transfer', 'Paid'),
+(145, 1260.00, '2026-05-13', 'Cash', 'Paid'),
+(146, 1300.00, '2026-07-13', 'Cash', 'Paid'),
+(146, 1290.00, '2026-07-20', 'Card', 'Paid'),
+(147, 580.00, '2026-09-16', 'Card', 'Paid'),
+(147, 1340.00, '2026-09-20', 'Cash', 'Paid'),
+(148, 1680.00, '2026-01-03', 'Card', 'Paid'),
+(149, 350.00, '2025-01-30', 'Bank Transfer', 'Paid'),
+(149, 350.00, '2025-02-01', 'Card', 'Paid'),
+(150, 2800.00, '2026-05-27', 'Card', 'Paid'),
+(151, 320.00, '2026-06-05', 'Cash', 'Paid'),
+(152, 800.00, '2026-09-15', 'Cash', 'Paid'),
+(153, 600.00, '2025-10-26', 'Bank Transfer', 'Paid'),
+(154, 1140.00, '2026-05-10', 'Card', 'Paid'),
+(155, 1740.00, '2026-08-27', 'Card', 'Paid'),
+(156, 720.00, '2026-09-18', 'Card', 'Paid'),
+(156, 720.00, '2026-09-22', 'Card', 'Paid'),
+(157, 200.00, '2025-05-26', 'Bank Transfer', 'Paid'),
+(158, 3240.00, '2025-01-26', 'Cash', 'Paid'),
+(159, 1980.00, '2025-10-06', 'Card', 'Paid'),
+(160, 700.00, '2025-10-16', 'Cash', 'Paid'),
+(160, 700.00, '2025-10-23', 'Card', 'Paid'),
+(161, 1260.00, '2025-10-18', 'Cash', 'Paid'),
+(162, 1920.00, '2026-10-01', 'Card', 'Paid'),
+(162, 4480.00, '2026-10-11', 'Cash', 'Paid'),
+(163, 1500.00, '2025-10-28', 'Cash', 'Paid'),
+(164, 480.00, '2026-11-08', 'Bank Transfer', 'Paid'),
+(164, 1120.00, '2026-11-13', 'Card', 'Paid'),
+(165, 2500.00, '2025-07-08', 'Card', 'Paid'),
+(166, 1890.00, '2026-04-28', 'Cash', 'Paid'),
+(167, 1740.00, '2026-04-27', 'Card', 'Paid'),
+(168, 500.00, '2026-02-07', 'Bank Transfer', 'Paid'),
+(169, 3100.00, '2025-09-11', 'Card', 'Paid'),
+(170, 180.00, '2025-06-13', 'Card', 'Paid'),
+(170, 180.00, '2025-06-15', 'Card', 'Paid'),
+(171, 220.00, '2025-09-10', 'Card', 'Paid'),
+(171, 530.00, '2025-09-13', 'Card', 'Paid'),
+(172, 2030.00, '2025-07-04', 'Card', 'Paid'),
+(173, 810.00, '2026-02-02', 'Card', 'Paid'),
+(174, 1850.00, '2025-12-06', 'Cash', 'Paid'),
+(175, 680.00, '2025-01-15', 'Cash', 'Paid'),
+(176, 1920.00, '2026-09-28', 'Card', 'Paid'),
+(177, 1800.00, '2025-12-11', 'Cash', 'Paid'),
+(178, 1680.00, '2026-05-27', 'Cash', 'Paid'),
+(179, 260.00, '2025-08-31', 'Cash', 'Paid'),
+(179, 265.00, '2025-09-03', 'Card', 'Paid'),
+(180, 1000.00, '2025-06-17', 'Card', 'Paid'),
+(181, 3900.00, '2026-05-22', 'Cash', 'Paid'),
+(182, 690.00, '2025-02-09', 'Bank Transfer', 'Paid'),
+(182, 1620.00, '2025-02-16', 'Cash', 'Paid'),
+(183, 1600.00, '2025-06-12', 'Cash', 'Paid'),
+(183, 1600.00, '2025-06-18', 'Bank Transfer', 'Paid'),
+(184, 1410.00, '2025-10-05', 'Card', 'Paid'),
+(184, 3280.00, '2025-10-12', 'Card', 'Paid'),
+(185, 1440.00, '2026-07-04', 'Card', 'Paid'),
+(186, 2100.00, '2025-09-07', 'Card', 'Paid'),
+(187, 100.00, '2026-01-14', 'Card', 'Paid'),
+(187, 150.00, '2026-01-15', 'Card', 'Paid'),
+(188, 1300.00, '2025-04-22', 'Bank Transfer', 'Paid'),
+(189, 1800.00, '2025-08-06', 'Card', 'Paid'),
+(190, 310.00, '2025-09-10', 'Card', 'Paid'),
+(191, 1200.00, '2026-06-12', 'Cash', 'Paid'),
+(192, 720.00, '2025-06-27', 'Cash', 'Paid'),
+(193, 480.00, '2026-04-16', 'Card', 'Paid'),
+(193, 1130.00, '2026-04-23', 'Bank Transfer', 'Paid'),
+(194, 4620.00, '2025-07-07', 'Card', 'Paid'),
+(195, 1850.00, '2026-02-08', 'Cash', 'Paid'),
+(196, 2450.00, '2025-06-30', 'Cash', 'Paid'),
+(197, 760.00, '2025-06-25', 'Bank Transfer', 'Paid'),
+(197, 1140.00, '2025-07-06', 'Card', 'Paid'),
+(198, 360.00, '2026-03-14', 'Bank Transfer', 'Paid'),
+(198, 840.00, '2026-03-20', 'Cash', 'Paid'),
+(199, 930.00, '2025-04-02', 'Bank Transfer', 'Paid'),
+(200, 930.00, '2025-07-03', 'Card', 'Paid'),
+(201, 1260.00, '2026-08-06', 'Cash', 'Paid'),
+(202, 2460.00, '2026-10-11', 'Card', 'Paid'),
+(203, 1225.00, '2026-05-12', 'Card', 'Paid'),
+(204, 1645.00, '2025-08-21', 'Bank Transfer', 'Paid'),
+(205, 350.00, '2025-09-25', 'Card', 'Paid'),
+(205, 350.00, '2025-09-27', 'Card', 'Paid'),
+(206, 270.00, '2026-04-22', 'Bank Transfer', 'Paid'),
+(207, 2800.00, '2026-05-27', 'Card', 'Paid'),
+(208, 1400.00, '2026-06-27', 'Bank Transfer', 'Paid'),
+(208, 1400.00, '2026-07-04', 'Cash', 'Paid'),
+(209, 5180.00, '2025-10-27', 'Bank Transfer', 'Paid'),
+(210, 960.00, '2025-08-02', 'Card', 'Paid'),
+(210, 2240.00, '2025-08-13', 'Card', 'Paid'),
+(211, 270.00, '2026-10-29', 'Cash', 'Paid'),
+(212, 1200.00, '2025-04-03', 'Card', 'Paid'),
+(213, 1480.00, '2026-08-27', 'Card', 'Paid'),
+(214, 2590.00, '2025-08-01', 'Card', 'Paid'),
+(215, 260.00, '2025-10-04', 'Card', 'Paid'),
+(216, 1440.00, '2026-02-05', 'Cash', 'Paid'),
+(217, 360.00, '2025-12-01', 'Card', 'Paid'),
+(217, 840.00, '2025-12-05', 'Bank Transfer', 'Paid'),
+(218, 1260.00, '2025-08-09', 'Card', 'Paid'),
+(218, 1260.00, '2025-08-16', 'Card', 'Paid'),
+(219, 1300.00, '2025-12-17', 'Bank Transfer', 'Paid'),
+(219, 3040.00, '2025-12-31', 'Cash', 'Paid'),
+(220, 740.00, '2026-04-26', 'Card', 'Paid'),
+(221, 360.00, '2026-06-08', 'Cash', 'Paid'),
+(222, 210.00, '2026-08-27', 'Card', 'Paid'),
+(222, 310.00, '2026-08-29', 'Bank Transfer', 'Paid'),
+(223, 520.00, '2025-05-04', 'Card', 'Paid'),
+(223, 1230.00, '2025-05-12', 'Card', 'Paid'),
+(224, 300.00, '2026-08-17', 'Bank Transfer', 'Paid'),
+(224, 700.00, '2026-08-22', 'Card', 'Paid'),
+(225, 2380.00, '2026-01-20', 'Card', 'Paid'),
+(226, 180.00, '2025-03-05', 'Card', 'Paid'),
+(226, 420.00, '2025-03-08', 'Cash', 'Paid'),
+(227, 60.00, '2026-06-15', 'Card', 'Paid'),
+(227, 135.00, '2026-06-17', 'Bank Transfer', 'Paid'),
+(228, 900.00, '2026-08-27', 'Card', 'Paid'),
+(229, 6000.00, '2026-09-07', 'Cash', 'Paid'),
+(230, 310.00, '2026-03-22', 'Cash', 'Paid'),
+(230, 710.00, '2026-03-28', 'Cash', 'Paid'),
+(231, 460.00, '2026-05-14', 'Card', 'Paid'),
+(232, 750.00, '2025-01-06', 'Cash', 'Paid'),
+(232, 750.00, '2025-01-09', 'Card', 'Paid'),
+(233, 620.00, '2025-08-10', 'Bank Transfer', 'Paid'),
+(233, 920.00, '2025-08-17', 'Card', 'Paid'),
+(234, 380.00, '2026-05-17', 'Card', 'Paid'),
+(234, 370.00, '2026-05-20', 'Cash', 'Paid'),
+(235, 430.00, '2025-06-03', 'Bank Transfer', 'Paid'),
+(235, 1010.00, '2025-06-09', 'Card', 'Paid'),
+(236, 1050.00, '2025-07-08', 'Cash', 'Paid'),
+(237, 800.00, '2026-09-21', 'Card', 'Paid'),
+(238, 880.00, '2026-01-01', 'Card', 'Paid'),
+(239, 740.00, '2025-12-30', 'Card', 'Paid'),
+(240, 4480.00, '2025-02-05', 'Cash', 'Paid'),
+(241, 960.00, '2025-01-15', 'Bank Transfer', 'Paid'),
+(242, 700.00, '2025-09-04', 'Card', 'Paid'),
+(242, 1040.00, '2025-09-08', 'Card', 'Paid'),
+(243, 800.00, '2025-01-07', 'Card', 'Paid'),
+(244, 260.00, '2026-02-08', 'Cash', 'Paid'),
+(244, 260.00, '2026-02-10', 'Cash', 'Paid'),
+(245, 1200.00, '2025-09-30', 'Card', 'Paid'),
+(246, 2240.00, '2025-03-19', 'Card', 'Paid'),
+(247, 1280.00, '2025-06-20', 'Cash', 'Paid'),
+(248, 380.00, '2026-09-26', 'Bank Transfer', 'Paid'),
+(248, 900.00, '2026-09-28', 'Cash', 'Paid'),
+(249, 1365.00, '2025-07-02', 'Bank Transfer', 'Paid'),
+(250, 250.00, '2025-07-01', 'Card', 'Paid'),
+(250, 250.00, '2025-07-03', 'Card', 'Paid'),
+(251, 1500.00, '2026-06-14', 'Card', 'Paid'),
+(251, 1500.00, '2026-06-24', 'Bank Transfer', 'Paid'),
+(252, 1890.00, '2025-04-04', 'Card', 'Paid'),
+(253, 480.00, '2026-06-08', 'Cash', 'Paid'),
+(254, 270.00, '2025-09-06', 'Card', 'Paid'),
+(255, 510.00, '2025-04-08', 'Card', 'Paid'),
+(256, 480.00, '2026-08-27', 'Card', 'Paid'),
+(256, 480.00, '2026-08-30', 'Card', 'Paid'),
+(257, 1610.00, '2026-01-13', 'Cash', 'Paid'),
+(258, 1040.00, '2025-08-09', 'Card', 'Paid'),
+(259, 50.00, '2026-03-10', 'Card', 'Paid'),
+(259, 130.00, '2026-03-11', 'Card', 'Paid'),
+(260, 640.00, '2025-04-27', 'Card', 'Paid'),
+(261, 620.00, '2026-06-29', 'Card', 'Paid'),
+(261, 630.00, '2026-07-05', 'Cash', 'Paid'),
+(262, 2450.00, '2025-12-29', 'Card', 'Paid'),
+(263, 1320.00, '2026-10-23', 'Card', 'Paid'),
+(264, 2300.00, '2025-09-23', 'Card', 'Paid'),
+(265, 750.00, '2025-04-25', 'Card', 'Paid'),
+(266, 1920.00, '2025-02-15', 'Card', 'Paid'),
+(267, 650.00, '2025-07-16', 'Card', 'Paid'),
+(268, 330.00, '2025-02-01', 'Card', 'Paid'),
+(269, 1200.00, '2025-05-15', 'Cash', 'Paid'),
+(270, 600.00, '2026-09-19', 'Card', 'Paid'),
+(271, 1820.00, '2025-09-14', 'Card', 'Paid'),
+(272, 1550.00, '2026-10-17', 'Cash', 'Paid'),
+(273, 1440.00, '2025-10-17', 'Card', 'Paid'),
+(274, 460.00, '2025-02-13', 'Card', 'Paid'),
+(275, 360.00, '2025-11-23', 'Card', 'Paid'),
+(275, 360.00, '2025-11-26', 'Card', 'Paid'),
+(276, 8400.00, '2025-01-07', 'Bank Transfer', 'Paid'),
+(277, 220.00, '2025-02-22', 'Card', 'Paid'),
+(277, 500.00, '2025-02-25', 'Card', 'Paid'),
+(278, 710.00, '2025-10-01', 'Card', 'Paid'),
+(279, 1750.00, '2026-10-04', 'Card', 'Paid'),
+(280, 3000.00, '2025-09-23', 'Bank Transfer', 'Paid'),
+(281, 510.00, '2026-08-28', 'Card', 'Paid'),
+(282, 4100.00, '2026-01-15', 'Card', 'Paid'),
+(283, 250.00, '2025-01-26', 'Card', 'Paid'),
+(283, 250.00, '2025-01-28', 'Card', 'Paid'),
+(284, 1920.00, '2025-04-10', 'Card', 'Paid'),
+(285, 500.00, '2026-02-26', 'Card', 'Paid'),
+(286, 290.00, '2025-04-08', 'Bank Transfer', 'Paid'),
+(286, 670.00, '2025-04-12', 'Bank Transfer', 'Paid'),
+(287, 700.00, '2025-09-11', 'Card', 'Paid'),
+(288, 810.00, '2025-05-15', 'Card', 'Paid'),
+(288, 810.00, '2025-05-21', 'Bank Transfer', 'Paid'),
+(289, 720.00, '2026-09-23', 'Bank Transfer', 'Paid'),
+(290, 190.00, '2025-08-29', 'Bank Transfer', 'Paid'),
+(291, 2590.00, '2025-11-04', 'Bank Transfer', 'Paid'),
+(292, 730.00, '2025-12-22', 'Cash', 'Paid'),
+(292, 1090.00, '2025-12-29', 'Bank Transfer', 'Paid'),
+(293, 510.00, '2025-11-26', 'Card', 'Paid'),
+(294, 1150.00, '2025-10-10', 'Card', 'Paid'),
+(294, 1150.00, '2025-10-20', 'Card', 'Paid'),
+(295, 3360.00, '2026-04-29', 'Card', 'Paid'),
+(296, 1040.00, '2026-09-05', 'Card', 'Paid'),
+(297, 320.00, '2026-09-11', 'Card', 'Paid'),
+(297, 490.00, '2026-09-14', 'Cash', 'Paid'),
+(298, 720.00, '2026-06-29', 'Card', 'Paid'),
+(299, 420.00, '2026-01-14', 'Card', 'Paid'),
+(299, 980.00, '2026-01-21', 'Card', 'Paid'),
+(300, 3150.00, '2026-01-24', 'Card', 'Paid'),
+(301, 210.00, '2026-02-08', 'Card', 'Paid'),
+(301, 480.00, '2026-02-11', 'Card', 'Paid'),
+(302, 1040.00, '2025-05-04', 'Card', 'Paid'),
+(303, 900.00, '2025-02-15', 'Card', 'Paid'),
+(304, 360.00, '2025-12-24', 'Card', 'Paid'),
+(305, 620.00, '2025-01-12', 'Bank Transfer', 'Paid'),
+(306, 1260.00, '2025-09-12', 'Cash', 'Paid'),
+(306, 1260.00, '2025-09-26', 'Card', 'Paid'),
+(307, 370.00, '2025-03-28', 'Cash', 'Paid'),
+(307, 860.00, '2025-03-31', 'Card', 'Paid'),
+(308, 2590.00, '2026-08-14', 'Card', 'Paid'),
+(309, 720.00, '2025-11-02', 'Card', 'Paid'),
+(309, 1080.00, '2025-11-12', 'Cash', 'Paid'),
+(310, 700.00, '2025-04-18', 'Card', 'Paid'),
+(311, 580.00, '2025-05-13', 'Card', 'Paid'),
+(311, 860.00, '2025-05-19', 'Card', 'Paid'),
+(312, 2120.00, '2026-07-22', 'Bank Transfer', 'Paid'),
+(313, 2560.00, '2026-06-21', 'Cash', 'Paid'),
+(314, 1030.00, '2025-09-13', 'Card', 'Paid'),
+(314, 2400.00, '2025-09-20', 'Cash', 'Paid'),
+(315, 240.00, '2026-10-04', 'Bank Transfer', 'Paid'),
+(315, 570.00, '2026-10-07', 'Card', 'Paid'),
+(316, 1280.00, '2026-07-05', 'Card', 'Paid'),
+(317, 540.00, '2025-04-24', 'Cash', 'Paid'),
+(318, 1390.00, '2025-03-09', 'Cash', 'Paid'),
+(318, 3230.00, '2025-03-16', 'Cash', 'Paid'),
+(319, 1240.00, '2026-05-25', 'Cash', 'Paid'),
+(320, 280.00, '2025-02-03', 'Bank Transfer', 'Paid'),
+(320, 650.00, '2025-02-06', 'Card', 'Paid'),
+(321, 390.00, '2026-02-04', 'Card', 'Paid'),
+(322, 1620.00, '2025-03-17', 'Cash', 'Paid'),
+(323, 430.00, '2025-11-25', 'Card', 'Paid'),
+(323, 1010.00, '2025-11-29', 'Bank Transfer', 'Paid'),
+(324, 1000.00, '2025-05-26', 'Card', 'Paid'),
+(325, 2520.00, '2026-01-17', 'Cash', 'Paid'),
+(326, 2050.00, '2026-08-25', 'Cash', 'Paid'),
+(327, 360.00, '2025-09-02', 'Cash', 'Paid'),
+(327, 540.00, '2025-09-05', 'Cash', 'Paid'),
+(328, 1480.00, '2025-03-31', 'Card', 'Paid'),
+(329, 1650.00, '2025-04-07', 'Card', 'Paid'),
+(330, 3000.00, '2025-09-18', 'Card', 'Paid'),
+(331, 2700.00, '2026-08-24', 'Card', 'Paid'),
+(332, 1190.00, '2026-04-18', 'Card', 'Paid'),
+(333, 290.00, '2026-07-04', 'Card', 'Paid'),
+(334, 1500.00, '2026-07-21', 'Card', 'Paid'),
+(335, 1850.00, '2026-10-10', 'Card', 'Paid'),
+(336, 560.00, '2025-01-31', 'Card', 'Paid'),
+(336, 1290.00, '2025-02-05', 'Cash', 'Paid'),
+(337, 1240.00, '2025-12-06', 'Cash', 'Paid'),
+(338, 4200.00, '2025-07-06', 'Card', 'Paid'),
+(339, 990.00, '2026-03-12', 'Card', 'Paid'),
+(340, 2320.00, '2026-02-05', 'Cash', 'Paid'),
+(341, 1340.00, '2026-09-15', 'Card', 'Paid'),
+(341, 1340.00, '2026-09-19', 'Cash', 'Paid'),
+(342, 680.00, '2026-08-04', 'Card', 'Paid'),
+(343, 1000.00, '2026-11-12', 'Card', 'Paid'),
+(344, 600.00, '2026-11-14', 'Card', 'Paid'),
+(344, 600.00, '2026-11-19', 'Card', 'Paid'),
+(345, 380.00, '2026-06-17', 'Card', 'Paid'),
+(346, 850.00, '2026-08-28', 'Cash', 'Paid'),
+(347, 720.00, '2026-10-16', 'Cash', 'Paid'),
+(348, 300.00, '2026-08-17', 'Cash', 'Paid'),
+(348, 700.00, '2026-08-22', 'Card', 'Paid'),
+(349, 340.00, '2026-06-19', 'Card', 'Paid'),
+(350, 4480.00, '2026-12-06', 'Cash', 'Paid'),
+(351, 1400.00, '2026-12-05', 'Cash', 'Paid'),
+(352, 1650.00, '2026-12-05', 'Card', 'Paid'),
+(353, 780.00, '2026-12-07', 'Cash', 'Paid'),
+(354, 510.00, '2026-12-07', 'Card', 'Paid'),
+(355, 1400.00, '2026-12-22', 'Card', 'Pending'),
+(356, 680.00, '2026-12-20', 'Card', 'Pending'),
+(357, 1110.00, '2026-12-16', 'Cash', 'Pending'),
+(358, 580.00, '2026-12-18', 'Cash', 'Pending'),
+(359, 760.00, '2026-12-16', 'Cash', 'Pending'),
+(360, 400.00, '2026-12-14', 'Card', 'Pending'),
+(361, 875.00, '2026-12-25', 'Bank Transfer', 'Pending'),
+(362, 540.00, '2026-12-15', 'Bank Transfer', 'Pending');
+
+-- DAMAGE: 38 rows
+INSERT INTO DAMAGE (booking_id, report_date, damage_description, severity, estimated_repair_cost) VALUES
+(2, '2026-11-16', 'Scratch on rear bumper', 'Minor', 400.00),
+(2, '2026-11-16', 'Cracked side mirror', 'Moderate', 900.00),
+(185, '2026-07-11', 'Small dent on door', 'Minor', 600.00),
+(105, '2025-07-07', 'Small dent on door', 'Minor', 680.00),
+(316, '2026-07-09', 'Damaged front bumper after collision', 'Major', 4530.00),
+(316, '2026-07-09', 'Broken tail light', 'Moderate', 820.00),
+(257, '2026-01-20', 'Bent wheel rim', 'Moderate', 1130.00),
+(152, '2026-09-20', 'Small dent on door', 'Minor', 350.00),
+(148, '2026-01-10', 'Chipped windshield', 'Minor', 420.00),
+(255, '2025-04-12', 'Small dent on door', 'Minor', 580.00),
+(223, '2025-05-12', 'Damaged front bumper after collision', 'Major', 3640.00),
+(138, '2025-04-27', 'Torn seat cover', 'Moderate', 700.00),
+(138, '2025-04-27', 'Cracked windshield', 'Major', 2590.00),
+(160, '2025-10-23', 'Bent wheel rim', 'Moderate', 1000.00),
+(234, '2026-05-20', 'Torn seat cover', 'Moderate', 750.00),
+(27, '2025-04-18', 'Cracked windshield', 'Major', 2710.00),
+(338, '2025-07-20', 'Scratch on front bumper', 'Minor', 480.00),
+(127, '2025-09-30', 'Bent wheel rim', 'Moderate', 1330.00),
+(349, '2026-06-21', 'Cracked side mirror', 'Moderate', 1020.00),
+(292, '2025-12-29', 'Cracked windshield', 'Major', 1630.00),
+(292, '2025-12-29', 'Cracked side mirror', 'Moderate', 850.00),
+(249, '2025-07-09', 'Cracked side mirror', 'Moderate', 900.00),
+(75, '2026-06-21', 'Torn seat cover', 'Moderate', 790.00),
+(39, '2025-05-09', 'Scratch on front bumper', 'Minor', 480.00),
+(39, '2025-05-09', 'Scratch on front bumper', 'Minor', 440.00),
+(254, '2025-09-07', 'Damaged front bumper after collision', 'Major', 6880.00),
+(254, '2025-09-07', 'Broken tail light', 'Moderate', 760.00),
+(129, '2025-07-29', 'Scratch on front bumper', 'Minor', 500.00),
+(139, '2025-10-04', 'Small dent on door', 'Minor', 300.00),
+(71, '2026-09-08', 'Small dent on door', 'Minor', 340.00),
+(9, '2026-01-03', 'Torn seat cover', 'Moderate', 640.00),
+(264, '2025-10-03', 'Cracked windshield', 'Major', 2300.00),
+(161, '2025-10-25', 'Cracked windshield', 'Major', 1820.00),
+(161, '2025-10-25', 'Cracked windshield', 'Major', 2640.00),
+(273, '2025-10-21', 'Chipped windshield', 'Minor', 310.00),
+(267, '2025-07-17', 'Broken tail light', 'Moderate', 880.00),
+(16, '2026-01-07', 'Bent wheel rim', 'Moderate', 1240.00),
+(202, '2026-10-17', 'Chipped windshield', 'Minor', 430.00);
+
+-- REVIEW: 192 rows
+INSERT INTO REVIEW (booking_id, rating, comment, review_date) VALUES
+(1, 5, 'Clean car and fast service', '2026-11-05'),
+(2, 3, NULL, '2026-11-17'),
+(156, 5, 'Good price for the quality', '2026-09-23'),
+(288, 5, 'Clean car and fast service', '2025-05-22'),
+(124, 4, 'Clean car and fast service', '2025-06-23'),
+(167, 4, 'Good price for the quality', '2026-04-30'),
+(349, 3, 'Okay overall', '2026-06-22'),
+(107, 2, 'Car was not clean', '2025-09-14'),
+(216, 4, 'Good price for the quality', '2026-02-13'),
+(35, 5, 'Good price for the quality', '2026-06-22'),
+(51, 5, 'Easy pickup, friendly staff', '2025-01-29'),
+(71, 1, 'Car had problems during the trip', '2026-09-08'),
+(286, 4, NULL, '2025-04-13'),
+(26, 3, 'Car was fine but pickup was slow', '2026-07-04'),
+(129, 3, NULL, '2025-08-01'),
+(5, 5, 'Will rent again', '2025-03-12'),
+(123, 5, 'Car was like new', '2026-09-07'),
+(272, 5, NULL, '2026-10-22'),
+(113, 3, 'Car was fine but pickup was slow', '2025-11-21'),
+(250, 4, 'Easy pickup, friendly staff', '2025-07-06'),
+(21, 2, 'Long wait at the branch', '2025-08-30'),
+(292, 2, 'Car had problems during the trip', '2025-12-29'),
+(69, 4, 'Clean car and fast service', '2025-10-26'),
+(146, 5, 'Easy pickup, friendly staff', '2026-07-21'),
+(61, 4, 'Clean car and fast service', '2026-09-22'),
+(87, 2, 'Long wait at the branch', '2025-05-29'),
+(16, 4, 'Easy pickup, friendly staff', '2026-01-08'),
+(65, 5, 'Clean car and fast service', '2025-05-21'),
+(135, 4, 'Car was like new', '2026-10-01'),
+(287, 5, 'Will rent again', '2025-09-16'),
+(70, 5, 'Easy pickup, friendly staff', '2026-01-19'),
+(171, 5, NULL, '2025-09-13'),
+(82, 2, NULL, '2026-05-27'),
+(4, 5, 'Will rent again', '2025-07-19'),
+(335, 5, 'Good price for the quality', '2026-10-16'),
+(185, 4, 'Will rent again', '2026-07-11'),
+(172, 4, 'Good price for the quality', '2025-07-13'),
+(42, 2, NULL, '2025-05-06'),
+(260, 4, NULL, '2025-04-30'),
+(90, 4, 'Clean car and fast service', '2025-05-27'),
+(285, 4, NULL, '2026-03-02'),
+(219, 3, 'Fuel was not full at pickup', '2025-12-31'),
+(54, 3, 'Car was fine but pickup was slow', '2026-01-13'),
+(306, 4, NULL, '2025-09-27'),
+(281, 3, NULL, '2026-08-31'),
+(43, 3, NULL, '2025-03-21'),
+(239, 4, 'Clean car and fast service', '2026-01-04'),
+(320, 4, 'Clean car and fast service', '2025-02-08'),
+(344, 5, 'Easy pickup, friendly staff', '2026-11-20'),
+(183, 5, 'Easy pickup, friendly staff', '2025-06-20'),
+(245, 5, 'Will rent again', '2025-10-08'),
+(213, 5, 'Will rent again', '2026-09-03'),
+(104, 5, NULL, '2025-06-05'),
+(328, 3, 'Car was fine but pickup was slow', '2025-04-07'),
+(169, 5, NULL, '2025-09-23'),
+(229, 5, 'Easy pickup, friendly staff', '2026-09-18'),
+(160, 4, 'Car was like new', '2025-10-26'),
+(193, 3, 'Okay overall', '2026-04-24'),
+(206, 5, 'Clean car and fast service', '2026-04-23'),
+(259, 5, NULL, '2026-03-11'),
+(249, 1, 'Long wait at the branch', '2025-07-11'),
+(29, 5, 'Good price for the quality', '2025-03-04'),
+(289, 5, NULL, '2026-09-26'),
+(94, 2, NULL, '2025-05-27'),
+(203, 3, NULL, '2026-05-22'),
+(295, 3, 'Car was fine but pickup was slow', '2026-05-14'),
+(15, 5, 'Will rent again', '2026-02-01'),
+(311, 5, 'Car was like new', '2025-05-21'),
+(248, 5, 'Will rent again', '2026-10-01'),
+(117, 5, 'Clean car and fast service', '2026-10-28'),
+(101, 2, NULL, '2025-07-29'),
+(302, 5, 'Car was like new', '2025-05-08'),
+(315, 5, 'Car was like new', '2026-10-08'),
+(73, 5, 'Good price for the quality', '2025-06-19'),
+(269, 4, 'Good price for the quality', '2025-05-23'),
+(202, 3, 'Fuel was not full at pickup', '2026-10-18'),
+(322, 3, 'Car was fine but pickup was slow', '2025-03-25'),
+(36, 5, 'Clean car and fast service', '2026-07-17'),
+(166, 3, NULL, '2026-05-01'),
+(133, 5, NULL, '2026-09-17'),
+(115, 5, NULL, '2026-06-24'),
+(198, 4, 'Car was like new', '2026-03-20'),
+(276, 2, 'Car was not clean', '2025-01-24'),
+(325, 4, NULL, '2026-02-02'),
+(188, 2, 'Car had problems during the trip', '2025-04-28'),
+(221, 4, 'Easy pickup, friendly staff', '2026-06-11'),
+(343, 4, 'Clean car and fast service', '2026-11-18'),
+(161, 2, 'Long wait at the branch', '2025-10-25'),
+(109, 5, 'Easy pickup, friendly staff', '2025-11-26'),
+(223, 2, 'Car had problems during the trip', '2025-05-15'),
+(212, 4, 'Car was like new', '2025-04-10'),
+(41, 3, 'A bit expensive', '2025-12-09'),
+(48, 5, NULL, '2025-02-03'),
+(244, 5, NULL, '2026-02-11'),
+(127, 3, NULL, '2025-10-02'),
+(137, 3, 'Fuel was not full at pickup', '2026-04-23'),
+(247, 2, 'Car had problems during the trip', '2025-06-27'),
+(77, 5, 'Easy pickup, friendly staff', '2025-03-04'),
+(298, 5, 'Good price for the quality', '2026-07-04'),
+(144, 5, NULL, '2026-07-01'),
+(14, 2, 'Long wait at the branch', '2025-12-24'),
+(155, 4, NULL, '2026-09-02'),
+(246, 5, 'Will rent again', '2025-04-05'),
+(103, 4, 'Will rent again', '2026-08-27'),
+(114, 5, 'Good price for the quality', '2026-04-02'),
+(211, 4, 'Easy pickup, friendly staff', '2026-11-02'),
+(120, 4, 'Will rent again', '2026-04-23'),
+(225, 5, 'Car was like new', '2026-01-27'),
+(240, 5, 'Good price for the quality', '2025-02-13'),
+(8, 2, 'Car had problems during the trip', '2026-03-21'),
+(200, 5, 'Car was like new', '2025-07-08'),
+(119, 4, NULL, '2025-06-28'),
+(181, 5, NULL, '2026-05-29'),
+(345, 3, NULL, '2026-06-21'),
+(45, 5, 'Will rent again', '2026-01-31'),
+(194, 4, 'Easy pickup, friendly staff', '2025-07-21'),
+(184, 4, NULL, '2025-10-12'),
+(210, 4, NULL, '2025-08-14'),
+(261, 2, 'Car had problems during the trip', '2026-07-05'),
+(218, 4, 'Good price for the quality', '2025-08-16'),
+(284, 2, NULL, '2025-04-15'),
+(278, 5, NULL, '2025-10-04'),
+(76, 2, 'Long wait at the branch', '2025-08-10'),
+(55, 4, NULL, '2025-04-24'),
+(318, 5, NULL, '2025-03-18'),
+(175, 3, 'Fuel was not full at pickup', '2025-01-21'),
+(174, 5, NULL, '2025-12-11'),
+(110, 2, 'Car had problems during the trip', '2026-05-01'),
+(312, 5, NULL, '2026-07-28'),
+(179, 4, 'Easy pickup, friendly staff', '2025-09-03'),
+(173, 5, 'Good price for the quality', '2026-02-07'),
+(303, 4, NULL, '2025-02-23'),
+(142, 5, NULL, '2025-01-15'),
+(190, 5, NULL, '2025-09-11'),
+(66, 2, NULL, '2026-06-12'),
+(143, 3, 'Car was fine but pickup was slow', '2025-10-08'),
+(215, 4, NULL, '2025-10-07'),
+(208, 4, NULL, '2026-07-05'),
+(308, 3, NULL, '2026-08-23'),
+(12, 2, 'Long wait at the branch', '2025-08-28'),
+(347, 4, 'Good price for the quality', '2026-10-23'),
+(222, 4, 'Good price for the quality', '2026-08-30'),
+(165, 3, NULL, '2025-07-15'),
+(340, 4, 'Will rent again', '2026-02-11'),
+(331, 5, 'Good price for the quality', '2026-09-05'),
+(118, 3, NULL, '2026-05-22'),
+(147, 5, NULL, '2026-09-23'),
+(310, 5, 'Clean car and fast service', '2025-04-20'),
+(191, 2, NULL, '2026-06-19'),
+(338, 2, 'Car had problems during the trip', '2025-07-20'),
+(275, 5, NULL, '2025-11-27'),
+(267, 3, 'Car was fine but pickup was slow', '2025-07-19'),
+(241, 5, NULL, '2025-01-22'),
+(271, 5, 'Clean car and fast service', '2025-09-21'),
+(346, 5, 'Easy pickup, friendly staff', '2026-09-03'),
+(238, 5, NULL, '2026-01-06'),
+(89, 5, 'Clean car and fast service', '2025-08-20'),
+(125, 4, NULL, '2025-10-15'),
+(189, 3, 'A bit expensive', '2025-08-13'),
+(116, 4, NULL, '2025-11-29'),
+(314, 4, 'Car was like new', '2025-09-21'),
+(158, 5, 'Good price for the quality', '2025-02-01'),
+(242, 5, 'Clean car and fast service', '2025-09-09'),
+(262, 5, 'Car was like new', '2026-01-07'),
+(53, 5, 'Clean car and fast service', '2026-09-14'),
+(121, 4, NULL, '2026-01-15'),
+(265, 5, 'Clean car and fast service', '2025-05-02'),
+(309, 5, 'Will rent again', '2025-11-14'),
+(270, 3, 'Okay overall', '2026-09-23'),
+(83, 4, 'Easy pickup, friendly staff', '2025-04-13'),
+(323, 5, NULL, '2025-11-30'),
+(92, 4, NULL, '2026-04-28'),
+(266, 4, 'Clean car and fast service', '2025-02-22'),
+(294, 5, 'Clean car and fast service', '2025-10-23'),
+(305, 4, 'Will rent again', '2025-01-15'),
+(170, 4, 'Car was like new', '2025-06-17'),
+(217, 5, 'Will rent again', '2025-12-08'),
+(227, 4, NULL, '2026-06-17'),
+(268, 2, 'Car was not clean', '2025-02-03'),
+(34, 5, 'Will rent again', '2025-05-17'),
+(25, 3, 'Fuel was not full at pickup', '2026-05-22'),
+(47, 2, 'Car had problems during the trip', '2025-09-26'),
+(334, 4, NULL, '2026-07-25'),
+(72, 3, 'A bit expensive', '2025-11-11'),
+(23, 4, 'Easy pickup, friendly staff', '2025-02-26'),
+(236, 4, 'Will rent again', '2025-07-14'),
+(112, 5, 'Easy pickup, friendly staff', '2026-07-01'),
+(64, 4, 'Easy pickup, friendly staff', '2025-10-06'),
+(192, 4, 'Clean car and fast service', '2025-07-02'),
+(274, 4, 'Good price for the quality', '2025-02-17'),
+(283, 5, 'Easy pickup, friendly staff', '2025-01-29'),
+(96, 4, NULL, '2026-09-03');
+
+-- MAINTENANCE: 87 rows
+INSERT INTO MAINTENANCE (car_id, maintenance_date, maintenance_type, mileage_at_service, notes, next_due_date) VALUES
+(1, '2026-10-01', 'Oil Change', 24000, NULL, '2027-01-01'),
+(2, '2026-11-18', 'Body Repair', 12000, 'Fixed bumper and mirror', '2027-05-18'),
+(3, '2026-09-15', 'Full Service', 4000, 'First service', '2027-03-15'),
+(4, '2025-06-04', 'Oil Change', 29307, NULL, '2025-09-02'),
+(4, '2025-10-17', 'Full Service', 30187, NULL, '2026-04-15'),
+(5, '2025-12-07', 'Tyre Change', 21696, 'Four new tyres', '2026-12-02'),
+(5, '2026-08-11', 'Tyre Change', 22197, 'Four new tyres', '2027-08-06'),
+(7, '2026-01-29', 'AC Repair', 67012, 'Gas refill', '2027-01-24'),
+(8, '2026-05-18', 'Full Service', 13651, NULL, '2026-11-14'),
+(9, '2025-02-04', 'Oil Change', 9269, 'Synthetic oil', '2025-05-05'),
+(9, '2025-02-17', 'Oil Change', 11953, NULL, '2025-05-18'),
+(9, '2025-06-27', 'AC Repair', 13786, 'Gas refill', '2026-06-22'),
+(10, '2025-06-12', 'Tyre Change', 1741, 'Four new tyres', '2026-06-07'),
+(10, '2025-07-31', 'Tyre Change', 8837, 'Four new tyres', '2026-07-26'),
+(11, '2025-05-03', 'AC Repair', 56622, 'Gas refill', '2026-04-28'),
+(11, '2025-06-28', 'Oil Change', 62087, NULL, '2025-09-26'),
+(11, '2025-08-25', 'AC Repair', 64153, 'Gas refill', '2026-08-20'),
+(12, '2026-09-19', 'Brake Service', 16348, 'New brake pads', '2027-03-18'),
+(14, '2025-11-26', 'AC Repair', 3529, 'Gas refill', '2026-11-21'),
+(15, '2025-11-16', 'Oil Change', 32047, NULL, '2026-02-14'),
+(16, '2025-06-15', 'Oil Change', 18149, 'Synthetic oil', '2025-09-13'),
+(16, '2025-08-18', 'Oil Change', 27208, NULL, '2025-11-16'),
+(16, '2026-01-15', 'Oil Change', 27404, 'Synthetic oil', '2026-04-15'),
+(17, '2025-06-02', 'Oil Change', 54055, NULL, '2025-08-31'),
+(18, '2025-12-10', 'Full Service', 63822, NULL, '2026-06-08'),
+(18, '2026-03-14', 'AC Repair', 63941, 'Gas refill', '2027-03-09'),
+(19, '2025-07-10', 'Full Service', 39453, NULL, '2026-01-06'),
+(19, '2025-07-12', 'Oil Change', 48647, NULL, '2025-10-10'),
+(19, '2025-12-04', 'Tyre Change', 49610, 'Four new tyres', '2026-11-29'),
+(20, '2026-01-28', 'Tyre Change', 4416, 'Four new tyres', '2027-01-23'),
+(23, '2026-04-16', 'Full Service', 67284, NULL, '2026-10-13'),
+(23, '2026-07-23', 'Oil Change', 69470, NULL, '2026-10-21'),
+(24, '2026-04-30', 'Full Service', 43847, NULL, '2026-10-27'),
+(24, '2026-06-28', 'AC Repair', 51197, 'Gas refill', '2027-06-23'),
+(24, '2026-10-01', 'Battery Change', 54615, NULL, '2028-09-20'),
+(25, '2025-08-29', 'Tyre Change', 59742, 'Four new tyres', '2026-08-24'),
+(25, '2026-09-12', 'Brake Service', 65859, 'New brake pads', '2027-03-11'),
+(26, '2025-08-13', 'AC Repair', 55247, 'Gas refill', '2026-08-08'),
+(26, '2025-12-23', 'Tyre Change', 62834, 'Four new tyres', '2026-12-18'),
+(26, '2025-12-29', 'Oil Change', 64515, 'Synthetic oil', '2026-03-29'),
+(27, '2026-05-30', 'Full Service', 59629, NULL, '2026-11-26'),
+(27, '2026-09-21', 'Brake Service', 66229, 'New brake pads', '2027-03-20'),
+(28, '2025-08-27', 'Tyre Change', 22638, 'Four new tyres', '2026-08-22'),
+(28, '2025-09-06', 'Brake Service', 27865, 'New brake pads', '2026-03-05'),
+(28, '2026-01-22', 'Oil Change', 34012, 'Synthetic oil', '2026-04-22'),
+(29, '2025-10-06', 'Oil Change', 41878, 'Synthetic oil', '2026-01-04'),
+(29, '2026-05-05', 'Oil Change', 52242, 'Synthetic oil', '2026-08-03'),
+(30, '2025-09-25', 'Tyre Change', 5743, 'Four new tyres', '2026-09-20'),
+(30, '2026-01-24', 'Battery Change', 12278, NULL, '2028-01-14'),
+(30, '2026-09-16', 'Oil Change', 15985, NULL, '2026-12-15'),
+(34, '2025-12-08', 'Tyre Change', 38814, 'Four new tyres', '2026-12-03'),
+(35, '2025-07-19', 'AC Repair', 22376, 'Gas refill', '2026-07-14'),
+(35, '2026-01-09', 'Tyre Change', 28056, 'Four new tyres', '2027-01-04'),
+(36, '2026-02-14', 'Full Service', 6316, NULL, '2026-08-13'),
+(36, '2026-02-18', 'Oil Change', 9497, 'Synthetic oil', '2026-05-19'),
+(37, '2025-06-30', 'Full Service', 15472, NULL, '2025-12-27'),
+(38, '2025-11-12', 'Full Service', 33531, NULL, '2026-05-11'),
+(38, '2026-05-30', 'Oil Change', 33998, NULL, '2026-08-28'),
+(39, '2026-01-22', 'AC Repair', 71536, 'Gas refill', '2027-01-17'),
+(39, '2026-07-05', 'Oil Change', 71862, NULL, '2026-10-03'),
+(39, '2026-10-17', 'Tyre Change', 75173, 'Four new tyres', '2027-10-12'),
+(40, '2025-12-07', 'AC Repair', 61180, 'Gas refill', '2026-12-02'),
+(41, '2026-09-20', 'Oil Change', 31474, NULL, '2026-12-19'),
+(43, '2025-09-03', 'Brake Service', 9190, 'New brake pads', '2026-03-02'),
+(43, '2026-05-09', 'Oil Change', 11817, 'Synthetic oil', '2026-08-07'),
+(44, '2025-05-11', 'Oil Change', 29586, 'Synthetic oil', '2025-08-09'),
+(44, '2026-01-14', 'Tyre Change', 34629, 'Four new tyres', '2027-01-09'),
+(45, '2025-10-31', 'Oil Change', 19198, NULL, '2026-01-29'),
+(47, '2026-04-15', 'Battery Change', 30617, NULL, '2028-04-04'),
+(47, '2026-05-31', 'Battery Change', 33849, NULL, '2028-05-20'),
+(47, '2026-10-19', 'Oil Change', 35914, 'Synthetic oil', '2027-01-17'),
+(48, '2025-04-14', 'Battery Change', 49007, NULL, '2027-04-04'),
+(49, '2026-03-27', 'AC Repair', 35119, 'Gas refill', '2027-03-22'),
+(51, '2026-05-11', 'Tyre Change', 57215, 'Four new tyres', '2027-05-06'),
+(51, '2026-07-17', 'Battery Change', 60861, NULL, '2028-07-06'),
+(52, '2025-12-24', 'Full Service', 19771, NULL, '2026-06-22'),
+(53, '2025-08-07', 'Battery Change', 14801, NULL, '2027-07-28'),
+(53, '2026-05-29', 'Full Service', 18880, NULL, '2026-11-25'),
+(54, '2025-09-07', 'Battery Change', 18644, NULL, '2027-08-28'),
+(54, '2026-09-15', 'Battery Change', 29080, NULL, '2028-09-04'),
+(55, '2025-08-31', 'Battery Change', 52931, NULL, '2027-08-21'),
+(56, '2025-06-13', 'Full Service', 16586, NULL, '2025-12-10'),
+(56, '2025-12-13', 'Brake Service', 26109, 'New brake pads', '2026-06-11'),
+(56, '2026-10-10', 'Full Service', 29895, NULL, '2027-04-08'),
+(30, '2026-12-04', 'Full Service', 17792, 'In the workshop now', '2027-06-01'),
+(55, '2026-12-06', 'Full Service', 56349, 'In the workshop now', '2027-06-01'),
+(49, '2026-12-06', 'Full Service', 48368, 'In the workshop now', '2027-06-01');
+
+-- ==========================================================================
+-- 3. DML - Section 4.2: updating data.
+-- ==========================================================================
+
+-- Car of booking 3 came back on 4 Dec with 90% fuel.
+UPDATE BOOKING
+SET actual_return_date = '2026-12-04', fuel_level_return = 90
+WHERE booking_id = 3;
+
+-- The car is free again and has more kilometres.
+UPDATE CAR
+SET status = 'Available', mileage = 5450
+WHERE car_id = 3;
+
+-- The customer paid, so the payment is no longer pending.
+UPDATE PAYMENT
+SET status = 'Paid'
+WHERE payment_id = 4;
+
+-- Economy cars get a 10% higher daily rate.
+UPDATE CAR
+SET daily_rate = daily_rate * 1.10
+WHERE category_id = 1;
+
+-- ==========================================================================
+-- 4. DML - Section 4.3: deleting data.
+-- ==========================================================================
+
+-- The customer asked to remove the review.
+DELETE FROM REVIEW
+WHERE review_id = 2;
+
+-- This maintenance record was entered by mistake.
+DELETE FROM MAINTENANCE
+WHERE maintenance_id = 1;
+
+-- ==========================================================================
+-- 5. Section 4.4: breaking the constraints on purpose.
+--    Each statement below FAILS. They are commented out so the script
+--    still runs to the end. Run them one at a time to see the error.
+-- ==========================================================================
+
+-- (1) PRIMARY KEY: customer_id 1 already exists.            -> Error 1062
+-- INSERT INTO CUSTOMER (customer_id, national_id, first_name, last_name, email, phone, address, driver_licence_number, driver_licence_expiry)
+-- VALUES (1, '1111111111', 'Ali', 'Saleh', 'ali@mail.com', '0550000000', 'Madinah', 'DL-10009', '2030-01-01');
+
+-- (2) UNIQUE: licence plate 'ABC 1234' is already used.     -> Error 1062
+-- INSERT INTO CAR (category_id, branch_id, make, model, year, licence_plate, daily_rate, mileage, fuel_level)
+-- VALUES (1, 1, 'Kia', 'Rio', 2024, 'ABC 1234', 140.00, 1000, 100);
+
+-- (3) NOT NULL: a car must have a licence plate.            -> Error 1048
+-- INSERT INTO CAR (category_id, branch_id, make, model, year, licence_plate, daily_rate, mileage, fuel_level)
+-- VALUES (1, 1, 'Kia', 'Rio', 2024, NULL, 140.00, 1000, 100);
+
+-- (4) CHECK: rating must be between 1 and 5.                -> Error 3819
+-- INSERT INTO REVIEW (booking_id, rating, comment, review_date)
+-- VALUES (3, 6, 'Great', '2026-12-05');
+
+-- (5) FOREIGN KEY: there is no branch number 9.             -> Error 1452
+-- INSERT INTO CAR (category_id, branch_id, make, model, year, licence_plate, daily_rate, mileage, fuel_level)
+-- VALUES (1, 9, 'Kia', 'Rio', 2024, 'JKL 3456', 140.00, 1000, 100);
+
+-- (6) ON DELETE RESTRICT: branch 1 still has cars.          -> Error 1451
+-- DELETE FROM BRANCH WHERE branch_id = 1;
+
+-- ==========================================================================
+-- 6. Section 5.1: queries that use joins.
+-- ==========================================================================
+
+-- (1) INNER JOIN: which customer rented which car?
+SELECT b.booking_id, c.first_name, c.last_name, car.make, car.model, b.pickup_date, b.total_cost
+FROM BOOKING b
+INNER JOIN CUSTOMER c ON b.customer_id = c.customer_id
+INNER JOIN CAR car    ON b.car_id = car.car_id
+ORDER BY b.booking_id;
+
+-- (2) INNER JOIN + SUM + GROUP BY: how much has each customer paid in total?
+SELECT c.customer_id, c.first_name, c.last_name, SUM(p.amount) AS total_paid
+FROM CUSTOMER c
+INNER JOIN BOOKING b ON c.customer_id = b.customer_id
+INNER JOIN PAYMENT p ON b.booking_id = p.booking_id
+GROUP BY c.customer_id, c.first_name, c.last_name
+ORDER BY total_paid DESC;
+
+-- (3) JOIN + SUM + GROUP BY: which branch is the most profitable?
+--     The branch at the top of the list earned the most.
+SELECT br.branch_name, COUNT(b.booking_id) AS num_bookings, SUM(b.total_cost) AS revenue
+FROM BRANCH br
+INNER JOIN CAR car   ON br.branch_id = car.branch_id
+INNER JOIN BOOKING b ON car.car_id = b.car_id
+GROUP BY br.branch_name
+ORDER BY revenue DESC;
+
+-- (4) JOIN + IS NULL: which cars are out right now, and who has them?
+SELECT car.car_id, car.make, car.model, c.first_name, c.last_name, b.pickup_date, b.return_date
+FROM BOOKING b
+INNER JOIN CAR car    ON b.car_id = car.car_id
+INNER JOIN CUSTOMER c ON b.customer_id = c.customer_id
+WHERE b.actual_return_date IS NULL
+  AND b.employee_id IS NOT NULL
+ORDER BY b.return_date;
+
+-- (5) LEFT JOIN + IS NULL: which cars have never been serviced?
+SELECT car.car_id, car.make, car.model, car.year, car.mileage
+FROM CAR car
+LEFT JOIN MAINTENANCE m ON car.car_id = m.car_id
+WHERE m.maintenance_id IS NULL
+ORDER BY car.car_id;
+
+-- (6) INNER JOIN: which bookings got less than 3 stars?
+SELECT b.booking_id, c.first_name, c.last_name, car.make, car.model, r.rating, r.comment
+FROM BOOKING b
+INNER JOIN REVIEW r   ON b.booking_id = r.booking_id
+INNER JOIN CUSTOMER c ON b.customer_id = c.customer_id
+INNER JOIN CAR car    ON b.car_id = car.car_id
+WHERE r.rating < 3
+ORDER BY r.rating, b.booking_id;
+
+-- (7) RIGHT JOIN + COUNT: how many bookings used each insurance plan, even plans nobody chose?
+SELECT i.plan_name, i.daily_price, COUNT(b.booking_id) AS num_bookings
+FROM BOOKING b
+RIGHT JOIN INSURANCE i ON b.insurance_id = i.insurance_id
+GROUP BY i.plan_name, i.daily_price
+ORDER BY num_bookings DESC;
+
+-- (8) SELF JOIN: which employees work at the same branch?
+SELECT e1.branch_id,
+       e1.first_name, e1.last_name, e2.first_name AS works_with, e2.last_name AS works_with_last
+FROM EMPLOYEE e1
+INNER JOIN EMPLOYEE e2 ON e1.branch_id = e2.branch_id
+WHERE e1.employee_id < e2.employee_id
+ORDER BY e1.branch_id;
+
+-- (9) FULL JOIN (MySQL has no FULL JOIN, so LEFT JOIN UNION RIGHT JOIN):
+--     all employees and all bookings, even bookings with no employee yet
+--     and employees with no bookings.
+SELECT e.employee_id, e.first_name, e.job_title, b.booking_id, b.pickup_date
+FROM EMPLOYEE e
+LEFT JOIN BOOKING b ON e.employee_id = b.employee_id
+UNION
+SELECT e.employee_id, e.first_name, e.job_title, b.booking_id, b.pickup_date
+FROM EMPLOYEE e
+RIGHT JOIN BOOKING b ON e.employee_id = b.employee_id
+ORDER BY booking_id;
+
+-- (10) JOIN of four tables + AVG + GROUP BY: average review rating at each branch.
+SELECT br.branch_name, COUNT(r.review_id) AS num_reviews, AVG(r.rating) AS avg_rating
+FROM REVIEW r
+INNER JOIN BOOKING b ON r.booking_id = b.booking_id
+INNER JOIN CAR car   ON b.car_id = car.car_id
+INNER JOIN BRANCH br ON car.branch_id = br.branch_id
+GROUP BY br.branch_name
+ORDER BY avg_rating DESC;
+
+-- ==========================================================================
+-- 7. Section 5.2: queries that use subqueries.
+-- ==========================================================================
+
+-- (11) Cars that cost more per day than the average car.
+SELECT car_id, make, model, daily_rate
+FROM CAR
+WHERE daily_rate > (SELECT AVG(daily_rate) FROM CAR)
+ORDER BY daily_rate DESC;
+
+-- (12) Bookings that cost more than the average booking, from high to low.
+SELECT booking_id, customer_id, pickup_date, return_date, total_cost
+FROM BOOKING
+WHERE total_cost > (SELECT AVG(total_cost) FROM BOOKING)
+ORDER BY total_cost DESC;
+
+-- (13) The employee who has worked here the longest (earliest hire date).
+SELECT employee_id, first_name, last_name, job_title, hire_date
+FROM EMPLOYEE
+WHERE hire_date = (SELECT MIN(hire_date) FROM EMPLOYEE);
+
+-- (14) IN: bookings that have a damage report.
+SELECT booking_id, customer_id, car_id, pickup_date, return_date
+FROM BOOKING
+WHERE booking_id IN (SELECT booking_id FROM DAMAGE)
+ORDER BY booking_id;
+
+-- (15) IN + GROUP BY: which customers left the most reviews?
+--      The inner query lists the bookings that have a review.
+SELECT c.customer_id, c.first_name, c.last_name, COUNT(*) AS num_reviews
+FROM CUSTOMER c
+INNER JOIN BOOKING b ON c.customer_id = b.customer_id
+WHERE b.booking_id IN (SELECT booking_id FROM REVIEW)
+GROUP BY c.customer_id, c.first_name, c.last_name
+ORDER BY num_reviews DESC;
+
+-- (16) EXISTS + NOT EXISTS: which cars are not in use anymore?
+--      They were rented before, but not once since 1 June 2026.
+SELECT car.car_id, car.make, car.model, car.year, car.mileage
+FROM CAR car
+WHERE EXISTS (SELECT *
+              FROM BOOKING b
+              WHERE b.car_id = car.car_id)
+  AND NOT EXISTS (SELECT *
+                  FROM BOOKING b
+                  WHERE b.car_id = car.car_id
+                    AND b.pickup_date >= '2026-06-01')
+ORDER BY car.car_id;
+
+-- (17) NOT EXISTS: cars that have never been rented.
+SELECT car.car_id, car.make, car.model, car.year, car.status
+FROM CAR car
+WHERE NOT EXISTS (SELECT *
+                  FROM BOOKING b
+                  WHERE b.car_id = car.car_id);
+
+-- (18) Nested subqueries: customers who had a booking that cost more than the average booking.
+SELECT customer_id, first_name, last_name
+FROM CUSTOMER
+WHERE customer_id IN (SELECT customer_id
+                      FROM BOOKING
+                      WHERE total_cost > (SELECT AVG(total_cost) FROM BOOKING))
+ORDER BY customer_id;
+
+-- (19) GROUP BY + HAVING with a subquery: categories whose average booking
+--      costs more than the average of all bookings.
+SELECT cat.category_name, AVG(b.total_cost) AS avg_cost
+FROM CATEGORY cat
+INNER JOIN CAR car   ON cat.category_id = car.category_id
+INNER JOIN BOOKING b ON car.car_id = b.car_id
+GROUP BY cat.category_name
+HAVING AVG(b.total_cost) > (SELECT AVG(total_cost) FROM BOOKING);
+
+-- (20) IN + GROUP BY: which employee rented out the most cars?
+--      Only rentals that were paid are counted (inner query on PAYMENT).
+SELECT e.employee_id, e.first_name, e.last_name, br.branch_name, COUNT(*) AS cars_rented
+FROM EMPLOYEE e
+INNER JOIN BOOKING b ON e.employee_id = b.employee_id
+INNER JOIN BRANCH br ON e.branch_id = br.branch_id
+WHERE b.booking_id IN (SELECT booking_id FROM PAYMENT WHERE status = 'Paid')
+GROUP BY e.employee_id, e.first_name, e.last_name, br.branch_name
+ORDER BY cars_rented DESC;
